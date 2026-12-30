@@ -9,9 +9,9 @@
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { parsePCB } from './parser.js?v=54';
-import { buildBoard, BOARD_THEMES, COPPER_FINISHES } from './build.js?v=54';
-import { loadCatalog, createGallery } from './gallery.js?v=54';
+import { parsePCB } from './parser.js?v=55';
+import { buildBoard, BOARD_THEMES, COPPER_FINISHES } from './build.js?v=55';
+import { loadCatalog, createGallery } from './gallery.js?v=55';
 
 /* ---------------- DOM ---------------- */
 const $ = (id) => document.getElementById(id);
@@ -1303,6 +1303,17 @@ function animate(now) {
     if (t >= 1) tween = null;
   }
   controls.update();
+  if (viewMode === '3d') {
+    // Keep depth precision usable when zoomed far out: the copper/silk/resist
+    // layers are stacked only ~0.002-0.02 mm apart, so pull the perspective
+    // near plane out with the orbit distance instead of leaving it at 0.5 mm.
+    const d = camera3d.position.distanceTo(controls3d.target);
+    const near = Math.max(0.5, d * 0.12);
+    if (Math.abs(camera3d.near - near) > near * 0.01) {
+      camera3d.near = near;
+      camera3d.updateProjectionMatrix();
+    }
+  }
   updateLighting();
   boardApi?.syncXraySide?.(camera);
   renderer.render(scene, camera);
