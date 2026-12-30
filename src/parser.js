@@ -18,7 +18,7 @@
  *   LIB   ~ x ~ y ~ `attrs` ~ rot ~ ~ gId ~ ... #@$ item #@$ item ...
  */
 
-import { parsePathD, circleRing, cleanPts, nestRings, pointInRing } from './geom.js?v=45';
+import { parsePathD, circleRing, cleanPts, nestRings, pointInRing } from './geom.js?v=47';
 
 export const UNIT_MM = 0.254; // 1 EasyEDA unit = 10 mil = 0.254 mm
 

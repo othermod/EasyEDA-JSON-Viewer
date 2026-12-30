@@ -9,7 +9,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import {
   strokeContours, nestRings, ensureCCW, ensureCW, circleRing, pointInRing, ringArea,
-} from './geom.js?v=45';
+} from './geom.js?v=47';
 
 const num = (s) => parseFloat(s) || 0;
 const U = 0.254;
@@ -496,16 +496,56 @@ export async function buildBoard(data, opts = {}) {
       }
       return s;
     });
+  let boardParts = null; // { top, bottom, edge } — split for the X-ray pass
   if (boardShapes.length) {
     const geo = new THREE.ExtrudeGeometry(boardShapes, { depth: T, bevelEnabled: false });
     geo.translate(0, 0, -T);
-    const board = new THREE.Mesh(geo, [matBoardTop, matBoardEdge]);
-    board.name = 'board';
-    // No shadow receiving on board surfaces: the pour cut-outs already give
-    // the layer contrast, and shadows that only land on exposed substrate
-    // (but not on pours) produced misleading dark patches.
-    board.receiveShadow = false;
-    gBoard.add(board);
+    // One ExtrudeGeometry holds the top/bottom caps and every side wall
+    // (outer rim + hole walls) with two materials.  In the opaque pass depth
+    // testing sorts them, but once transparency is on there is no depth
+    // write — the edge triangles would paint over the top face around every
+    // hole.  Split into top, bottom and edge meshes so the X-ray pass can
+    // order them (bottom → edge → top from above, reversed from below).
+    const src = geo.attributes.position, nrm = geo.attributes.normal;
+    const idx = geo.index;
+    const triCount = (idx ? idx.count : src.count) / 3;
+    const gi = (i) => idx ? idx.getX(i) : i;
+    const bucket = { top: { p: [], n: [] }, bottom: { p: [], n: [] }, edge: { p: [], n: [] } };
+    for (let t = 0; t < triCount; t++) {
+      const a = gi(t * 3), b = gi(t * 3 + 1), c = gi(t * 3 + 2);
+      // cap triangles (material 0) by their z; side walls (material 1) → edge
+      const zc = (src.getZ(a) + src.getZ(b) + src.getZ(c)) / 3;
+      const dst = matIndexOfTriangle(geo, t * 3) === 1
+        ? bucket.edge
+        : (zc > -T / 2 ? bucket.top : bucket.bottom);
+      for (const v of [a, b, c]) {
+        dst.p.push(src.getX(v), src.getY(v), src.getZ(v));
+        if (nrm) dst.n.push(nrm.getX(v), nrm.getY(v), nrm.getZ(v));
+      }
+    }
+    const mk = (name, d, mat) => {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(d.p), 3));
+      if (d.n.length) g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(d.n), 3));
+      else g.computeVertexNormals();
+      const m = new THREE.Mesh(g, mat);
+      m.name = name;
+      m.receiveShadow = false;
+      gBoard.add(m);
+      return m;
+    };
+    boardParts = {
+      top: mk('boardTop', bucket.top, matBoardTop),
+      bottom: mk('boardBottom', bucket.bottom, matBoardTop),
+      edge: mk('boardEdge', bucket.edge, matBoardEdge),
+    };
+    geo.dispose();
+  }
+
+  /** material index of the ExtrudeGeometry group containing vertex i */
+  function matIndexOfTriangle(g, vi) {
+    for (const gr of g.groups || []) if (vi >= gr.start && vi < gr.start + gr.count) return gr.materialIndex;
+    return 0;
   }
 
   /* ---- copper: tracks, pours, mask-exposed logo ---- */
@@ -752,12 +792,22 @@ export async function buildBoard(data, opts = {}) {
     for (const h of data.holes) {
       barrels.push({ x: h.cx, y: h.cy, r: Math.max(h.r - 0.01, 0.05), z0: 0.02, z1: -T - 0.02 });
     }
-    const ma = meshFrom(mergeParts([...annTop, ...annBottom]), matPad, 'viaRings');
-    if (ma) {
-      ma.visible = visOn('Via');
-      attachNets(ma, [...viaTopNets, ...viaBottomNets], 'Via');
-      netTargets.push(ma);
-      gPads.add(ma);
+    // top and bottom annuli are separate meshes: the bottom face is drawn
+    // before the substrate in the X-ray pass (so it fades in with the board),
+    // the top face after it
+    const maT = meshFrom(mergeParts(annTop), matPad, 'viaRingsTop');
+    if (maT) {
+      maT.visible = visOn('Via');
+      attachNets(maT, viaTopNets, 'Via');
+      netTargets.push(maT);
+      gPads.add(maT);
+    }
+    const maB = meshFrom(mergeParts(annBottom), matPadBottom, 'viaRingsBottom');
+    if (maB) {
+      maB.visible = visOn('Via');
+      attachNets(maB, viaBottomNets, 'Via');
+      netTargets.push(maB);
+      gPads.add(maB);
     }
     const vcT = meshFrom(mergeParts(coatTop), matResist, 'viaResistTop');
     if (vcT) { vcT.visible = visOn('Via'); gPads.add(vcT); }
@@ -1049,15 +1099,19 @@ export async function buildBoard(data, opts = {}) {
     if (o.userData._ro === undefined) o.userData._ro = o.renderOrder;
     o.renderOrder = v;
   };
+  // 'mid' = inside the board stack, drawn just before the substrate: the
+  // hole barrels run from face to face, and drawing them on the near face
+  // (as at first) made every hole stick out of the board in 3D.  The board's
+  // drill cut-outs still reveal them inside the holes.
   const XRAY_TIER = {
     poursTop: ['top', 0], copperTop: ['top', 1], 'copperTop:text': ['top', 1.5], resistTop: ['top', 2],
-    voidsTop: ['top', 2.5], maskOpenTop: ['top', 3], padsTop: ['top', 4], barrels: ['near', 4.5],
-    viaRings: ['near', 5], viaResistTop: ['top', 6], silkTopStrokes: ['top', 7], silkTopFills: ['top', 7.2],
-    'silkTop:text': ['top', 9],
+    voidsTop: ['top', 2.5], maskOpenTop: ['top', 3], padsTop: ['top', 4], viaRingsTop: ['top', 5],
+    viaResistTop: ['top', 6], silkTopStrokes: ['top', 7], silkTopFills: ['top', 7.2], 'silkTop:text': ['top', 9],
     poursBottom: ['bottom', 0], copperBottom: ['bottom', 1], 'copperBottom:text': ['bottom', 1.5],
     resistBottom: ['bottom', 2], voidsBottom: ['bottom', 2.5], maskOpenBottom: ['bottom', 3],
-    padsBottom: ['bottom', 4], viaResistBottom: ['bottom', 6], silkBottomStrokes: ['bottom', 7],
-    silkBottomFills: ['bottom', 7.2], 'silkBottom:text': ['bottom', 9],
+    padsBottom: ['bottom', 4], viaRingsBottom: ['bottom', 5], viaResistBottom: ['bottom', 6],
+    silkBottomStrokes: ['bottom', 7], silkBottomFills: ['bottom', 7.2], 'silkBottom:text': ['bottom', 9],
+    barrels: ['mid', 0],
   };
   const xrayOrderGroups = [layers.board, layers.copperTop, layers.copperBottom, layers.pads,
     layers.silkTop, layers.silkBottom, layers.labels];
@@ -1067,21 +1121,30 @@ export async function buildBoard(data, opts = {}) {
     // then the near face from the substrate outwards
     for (const g of xrayOrderGroups) g.traverse(o => {
       if (!o.isMesh) return;
-      if (g === layers.board) { setRO(o, 30); return; }
+      if (g === layers.board) return; // substrate parts ordered below
       let e = XRAY_TIER[o.name];
       if (!e && o.name === 'labels:text') e = [o.position.z > -T / 2 ? 'top' : 'bottom', 10];
       if (!e) return;
       let side = e[0];
+      if (side === 'mid') { setRO(o, 28.5); return; } // inside the stack, just under the top face
       if (side === 'near') side = top ? 'top' : 'bottom';
       const near = side === (top ? 'top' : 'bottom');
       setRO(o, near ? 40 + e[1] : 10 - e[1]);
     });
+    if (boardParts) {
+      // substrate: far face, hole/rim walls, near face — the near face drawn
+      // after the walls hides them except through the drill cut-outs
+      setRO(boardParts.bottom, top ? 27 : 31);
+      setRO(boardParts.top, top ? 31 : 27);
+      setRO(boardParts.edge, 28);
+    }
     const maxK = (data.innerCopper || []).reduce((m, r) => Math.max(m, r.layer - 20), 1);
+    const span = Math.max(1, maxK - 1);
     for (const grp of layers.copperInner.children) {
       const k = parseInt(grp.name.replace('copperInner', ''), 10) - 20;
       // deepest inner layer first when looking from the top, topmost first from below
       const idx = top ? (maxK - k) : (k - 1);
-      grp.traverse(o => { if (o.isMesh) setRO(o, 15 + Math.min(idx, 28) * 0.5); });
+      grp.traverse(o => { if (o.isMesh) setRO(o, 15 + (idx / span) * 11); });
     }
     xrayOrdered = true;
   }

@@ -9,9 +9,9 @@
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { parsePCB } from './parser.js?v=45';
-import { buildBoard, BOARD_THEMES, COPPER_FINISHES } from './build.js?v=45';
-import { loadCatalog, createGallery } from './gallery.js?v=45';
+import { parsePCB } from './parser.js?v=47';
+import { buildBoard, BOARD_THEMES, COPPER_FINISHES } from './build.js?v=47';
+import { loadCatalog, createGallery } from './gallery.js?v=47';
 
 /* ---------------- DOM ---------------- */
 const $ = (id) => document.getElementById(id);
