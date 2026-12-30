@@ -9,7 +9,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import {
   strokeContours, nestRings, ensureCCW, ensureCW, circleRing, pointInRing, ringArea,
-} from './geom.js?v=51';
+} from './geom.js?v=52';
 
 const num = (s) => parseFloat(s) || 0;
 const U = 0.254;
@@ -456,6 +456,9 @@ export async function buildBoard(data, opts = {}) {
   const gBodies = groupFor('bodies');
   const gModels = groupFor('models');
   const gNetHi = groupFor('netHighlight');
+  // highlight meshes are ordered individually (top/bottom split) so a selected
+  // net's far-side copper fades with the board like normal far traces
+  const netHiMeshes = [];
   gBodies.visible = gModels.visible = visOn('Component');
   gCopperTop.visible = gCopperBottom.visible = visOn('Track');
 
@@ -724,7 +727,7 @@ export async function buildBoard(data, opts = {}) {
     });
   }
   gCopperInner.visible = false; // X-ray only; setXray()/setReveal() own this
-  gNetHi.renderOrder = 9;        // net highlight stays on top of every layer
+  // (gNetHi stays at group order 0: mesh renderOrder places the highlight)
 
   /* ---- pads (SMD/TH from footprints and global pad items) ---- */
   // EasyEDA can also encode through-hole drills as separate HOLE items. Only
@@ -1157,6 +1160,13 @@ export async function buildBoard(data, opts = {}) {
       setRO(boardParts.top, top ? 31 : 27);
       setRO(boardParts.edge, 28);
     }
+    // A selected net's far-side highlight sits inside the stack, before the
+    // substrate, so it is attenuated by the board/pours exactly like the far
+    // traces it outlines; the near-side highlight stays on top.
+    for (const h of netHiMeshes) {
+      const near = (h.name === 'netHighlightTop') === top;
+      setRO(h, near ? 60 : 11);
+    }
     const maxK = (data.innerCopper || []).reduce((m, r) => Math.max(m, r.layer - 20), 1);
     const span = Math.max(1, maxK - 1);
     for (const grp of layers.copperInner.children) {
@@ -1171,6 +1181,7 @@ export async function buildBoard(data, opts = {}) {
     if (!xrayOrdered) return;
     for (const g of xrayOrderGroups) g.traverse(o => { if (o.isMesh && o.userData._ro !== undefined) o.renderOrder = o.userData._ro; });
     layers.copperInner.traverse(o => { if (o.isMesh && o.userData._ro !== undefined) o.renderOrder = o.userData._ro; });
+    for (const h of netHiMeshes) if (h.userData._ro !== undefined) h.renderOrder = h.userData._ro;
     xrayOrdered = false;
   }
   /** Called from the render loop: re-sorts the transparent pass when the
@@ -1911,56 +1922,70 @@ export async function buildBoard(data, opts = {}) {
     for (const p of rec.pours) for (const g of p.groups) addNet(p.net, 'pours');
   }
 
-  let netHiMesh = null;
   function setNetHighlight(name) {
-    if (netHiMesh) {
-      gNetHi.remove(netHiMesh);
-      netHiMesh.geometry.dispose();
-      netHiMesh = null;
+    for (const m of netHiMeshes) {
+      gNetHi.remove(m);
+      m.geometry.dispose();
     }
+    netHiMeshes.length = 0;
     if (!name) return 0;
     const id = netIdMap.get(name);
     if (id === undefined) return 0;
-    const chunks = [];
-    let total = 0;
+    const topChunks = [], bottomChunks = [];
+    let totalTop = 0, totalBottom = 0;
     for (const m of netTargets) {
       const tn = m.userData.triNet;
       const posAttr = m.geometry && m.geometry.attributes.position;
       if (!tn || !posAttr) continue;
       const pos = posAttr.array;
-      let count = 0;
-      for (let t = 0; t < tn.length; t++) if (tn[t] === id) count++;
-      if (!count) continue;
-      const out = new Float32Array(count * 9);
-      let o = 0;
+      let cT = 0, cB = 0;
       for (let t = 0; t < tn.length; t++) {
         if (tn[t] !== id) continue;
         const i = t * 9;
         const zc = (pos[i + 2] + pos[i + 5] + pos[i + 8]) / 3;
+        if (zc < -T / 2) cB++; else cT++;
+      }
+      if (!cT && !cB) continue;
+      const outT = cT ? new Float32Array(cT * 9) : null;
+      const outB = cB ? new Float32Array(cB * 9) : null;
+      let oT = 0, oB = 0;
+      for (let t = 0; t < tn.length; t++) {
+        if (tn[t] !== id) continue;
+        const i = t * 9;
+        const zc = (pos[i + 2] + pos[i + 5] + pos[i + 8]) / 3;
+        const bottom = zc < -T / 2;
         // lift the overlay just clear of the copper on whichever side it sits
-        const dz = zc < -T / 2 ? -0.02 : 0.02;
+        const dz = bottom ? -0.02 : 0.02;
+        const out = bottom ? outB : outT;
+        let o = bottom ? oB : oT;
         for (let k = 0; k < 9; k += 3) {
           out[o++] = pos[i + k];
           out[o++] = pos[i + k + 1];
           out[o++] = pos[i + k + 2] + dz;
         }
+        if (bottom) oB = o; else oT = o;
       }
-      chunks.push(out);
-      total += count;
+      if (outT) { topChunks.push(outT); totalTop += cT; }
+      if (outB) { bottomChunks.push(outB); totalBottom += cB; }
     }
-    if (!chunks.length) return 0;
-    const arr = new Float32Array(total * 9);
-    let o = 0;
-    for (const c of chunks) { arr.set(c, o); o += c.length; }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(arr, 3));
-    const mesh = new THREE.Mesh(geo, matNetHi);
-    mesh.name = 'netHighlight';
-    mesh.frustumCulled = false;
-    mesh.renderOrder = 60; // above every X-ray layer
-    gNetHi.add(mesh);
-    netHiMesh = mesh;
-    return total;
+    const makeHi = (chunks, total, nm) => {
+      if (!chunks.length) return;
+      const arr = new Float32Array(total * 9);
+      let o = 0;
+      for (const c of chunks) { arr.set(c, o); o += c.length; }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(arr, 3));
+      const mesh = new THREE.Mesh(geo, matNetHi);
+      mesh.name = nm;
+      mesh.frustumCulled = false;
+      mesh.renderOrder = 60;
+      gNetHi.add(mesh);
+      netHiMeshes.push(mesh);
+    };
+    makeHi(topChunks, totalTop, 'netHighlightTop');
+    makeHi(bottomChunks, totalBottom, 'netHighlightBottom');
+    if (xrayT > 0) applyXrayOrder();
+    return totalTop + totalBottom;
   }
 
   /* ---- public API ---- */
