@@ -201,7 +201,7 @@ Everything in the EasyEDA source JSON, in real millimetre scale:
   labels from outline-frame library objects are suppressed like EasyEDA does
 - net inspection: copper tracks, pads, vias, copper pours and solid copper
   regions carry their net from the source JSON; hovering shows the net name,
-  clicking highlights the whole net in cyan (both board sides)
+  clicking highlights the whole net in bright magenta (both board sides)
 - inner copper layers on multilayer boards (EasyEDA layer ids 21–32): tracks,
   solid regions, copper areas and plane zones with their clearance cut-outs,
   kept per layer and shown in X-ray mode (see Controls)

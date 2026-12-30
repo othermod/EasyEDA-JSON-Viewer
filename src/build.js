@@ -9,7 +9,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import {
   strokeContours, nestRings, ensureCCW, ensureCW, circleRing, pointInRing, ringArea,
-} from './geom.js?v=55';
+} from './geom.js?v=56';
 
 const num = (s) => parseFloat(s) || 0;
 const U = 0.254;
@@ -433,7 +433,7 @@ export async function buildBoard(data, opts = {}) {
   const copperTextBottomMats = [matCopperTextBottom];
   const matHole = new THREE.MeshStandardMaterial({ color: 0x0a0b0d, roughness: 1, side: THREE.DoubleSide, envMapIntensity: 0.2 });
   const matNetHi = new THREE.MeshBasicMaterial({
-    color: 0x2fd8ff, toneMapped: false, side: THREE.DoubleSide,
+    color: 0xff3fb4, toneMapped: false, side: THREE.DoubleSide,
     transparent: true, opacity: 0.92, depthWrite: false,
   });
 
