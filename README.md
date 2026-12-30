@@ -136,21 +136,23 @@ thickness (0.8–2.0 mm). Toggle states, the X-ray level, board options and the
 2D/3D mode persist in localStorage. Front/Back 2D views are mirrored like
 physically turning the board over, so back-side silkscreen reads correctly.
 
-Pulling the **X-ray** slider right fades the PCB continuously: the substrate
-turns into a glassy tint and the top/bottom copper, pours, pads and silkscreen
-become translucent without occluding each other, so traces and pads on both
-sides are visible together from Front, Back or any 3D angle. Bottom-side metal
-warms from the copper finish to cool cyan as the slider goes right while
-top-side metal keeps the selected finish, making the two layers easy to tell
-apart. On a multilayer board the **inner layers** fade in at their real depth
-in the stack — tracks, copper areas and planes — each in its own colour
-(magenta, violet, … from the top inner layer down), named by a legend that
-appears in the control bar; they take part in net hover/click like surface
-copper. Inner copper is never shown at 0 %, where it sits inside the opaque
-board. Net hover/click works through the transparent board and still
-highlights the whole net on both sides; turn **Parts** off as well to uncover
-copper hidden under component bodies. At 100 % the look is the classic full
-X-ray view; returning the slider to 0 % restores the exact opaque layered look.
+Pulling the **X-ray** slider right fades the PCB continuously with the goal of
+seeing the far-side traces from the front: the substrate, solder resist,
+silkscreen and the big copper pours / solid fills (GND and power planes) fade
+almost completely away, while traces, pads and vias stay solid on both faces so
+they never disappear. Bottom-side copper shifts from the selected finish to
+cool cyan as the slider goes right while top-side copper keeps the finish,
+making the two layers easy to tell apart even where they cross. On a
+multilayer board the **inner layers** fade in at their real depth in the stack:
+inner traces show solid in each layer's own colour (magenta, violet, … from the
+top inner layer down) while inner planes stay faint; a legend in the control
+bar names them, and they take part in net hover/click like surface copper.
+Inner copper is never shown at 0 %, where it sits inside the opaque board. Net
+hover/click works through the transparent board and still highlights the whole
+net on both sides; turn **Parts** off as well to uncover copper hidden under
+component bodies. At 100 % the board is nearly invisible and all traces on
+every copper layer read clearly at once; returning the slider to 0 % restores
+the exact opaque layered look.
 
 The board theme tints the mask colour. Mask over bare substrate is a darker,
 matte shade; copper pours use the full mask colour with a slight sheen, and the

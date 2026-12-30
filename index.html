@@ -406,7 +406,7 @@
     <label class="toggle"><input type="checkbox" id="chk-silk" checked><span class="sw"></span>Silk</label>
     <label class="toggle" title="Component labels: designators & values. Board/title text follows Silk."><input type="checkbox" id="chk-labels" checked><span class="sw"></span>Labels</label>
     <label class="toggle"><input type="checkbox" id="chk-parts" checked><span class="sw"></span>Parts</label>
-    <label class="xray-ctl" title="X-ray transparency (X toggles Solid ↔ X-ray). Slide right to fade the PCB substrate: copper, pads and silkscreen on both faces show together (bottom copper turns cyan; inner layers get their own colour)."><span>X-ray</span><input type="range" id="rng-xray" min="0" max="100" step="1" value="0" aria-label="X-ray transparency"><span id="xray-val" class="xray-val">0%</span></label>
+    <label class="xray-ctl" title="X-ray transparency (X toggles Solid ↔ X-ray). Slide right to fade the substrate and copper pours so far-side traces show through, while traces, pads and vias stay solid (bottom copper turns cyan; inner layers get their own colour)."><span>X-ray</span><input type="range" id="rng-xray" min="0" max="100" step="1" value="0" aria-label="X-ray transparency"><span id="xray-val" class="xray-val">0%</span></label>
     <label class="toggle" id="lbl-rotate" title="Turntable auto-rotate (3D mode only)"><input type="checkbox" id="chk-rotate"><span class="sw"></span>Spin</label>
   </div>
   <div class="sep" id="xray-sep"></div>
@@ -503,6 +503,6 @@
   }
 }
 </script>
-<script type="module" src="./src/main.js?v=49"></script>
+<script type="module" src="./src/main.js?v=51"></script>
 </body>
 </html>

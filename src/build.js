@@ -9,7 +9,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import {
   strokeContours, nestRings, ensureCCW, ensureCW, circleRing, pointInRing, ringArea,
-} from './geom.js?v=49';
+} from './geom.js?v=51';
 
 const num = (s) => parseFloat(s) || 0;
 const U = 0.254;
@@ -391,6 +391,11 @@ export async function buildBoard(data, opts = {}) {
   // keeping them separate lets X-ray mode tint the bottom layers cool cyan so
   // top and bottom copper are distinguishable when both are seen at once.
   const matCopperBottom = matCopper.clone();
+  // solid copper regions on outer layers (EasyEDA SOLIDREGION polygons) look
+  // like copper in Solid view but are pour-like areas in X-ray, so they get
+  // their own materials and fade with the pours instead of hiding far traces
+  const matCopperFill = matCopper.clone();
+  const matCopperFillBottom = matCopperBottom.clone();
   // pours use the mask colour at full brightness (solder mask over copper);
   // the copper finish is reserved for exposed pads, mask openings, and the
   // metal underneath masked traces/vias
@@ -587,10 +592,10 @@ export async function buildBoard(data, opts = {}) {
 
   const netTargets = [];
   {
-    const topNets = [], bottomNets = [], pourTopNets = [], pourBottomNets = [];
+    const topNets = [], bottomNets = [], fillTopNets = [], fillBottomNets = [];
+    const pourTopNets = [], pourBottomNets = [];
     const strokeTop = strokesGeo(copperTop, 0.012, topNets, netIdOf);
-    const fillTop = ringsGeo(copperFillTopGroups, 0.011, topNets, netIdOf);
-    const geo = mergeParts([positionsOf(strokeTop), positionsOf(fillTop)]);
+    const geo = mergeParts([positionsOf(strokeTop)]);
     const m = meshFrom(geo, matCopper, 'copperTop');
     if (m) {
       attachNets(m, topNets, 'Trace');
@@ -600,6 +605,15 @@ export async function buildBoard(data, opts = {}) {
       // translucent resist film lets the copper read through as raised trace
       const coat = meshFrom(m.geometry, matResist, 'resistTop');
       gCopperTop.add(coat);
+    }
+    const fillTop = mergeParts([positionsOf(ringsGeo(copperFillTopGroups, 0.011, fillTopNets, netIdOf))]);
+    const mFill = meshFrom(fillTop, matCopperFill, 'copperFillTop');
+    if (mFill) {
+      attachNets(mFill, fillTopNets, 'Copper fill');
+      netTargets.push(mFill);
+      gCopperTop.add(mFill);
+      const coatF = meshFrom(mFill.geometry, matResist, 'resistTopFill');
+      if (coatF) gCopperTop.add(coatF);
     }
     const mLogoT = meshFrom(ringsGeo(maskLogoTopGroups, 0.0128), matCopper, 'maskOpenTop');
     if (mLogoT) gCopperTop.add(mLogoT);
@@ -615,8 +629,7 @@ export async function buildBoard(data, opts = {}) {
       gCopperTop.add(mPour);
     }
     const strokeBottom = strokesGeo(copperBottom, -T - 0.012, bottomNets, netIdOf);
-    const fillBottom = ringsGeo(copperFillBottomGroups, -T - 0.011, bottomNets, netIdOf);
-    const geoB = mergeParts([positionsOf(strokeBottom), positionsOf(fillBottom)]);
+    const geoB = mergeParts([positionsOf(strokeBottom)]);
     const mb = meshFrom(geoB, matCopperBottom, 'copperBottom');
     if (mb) {
       attachNets(mb, bottomNets, 'Trace');
@@ -624,6 +637,15 @@ export async function buildBoard(data, opts = {}) {
       gCopperBottom.add(mb);
       const coatB = meshFrom(mb.geometry, matResist, 'resistBottom');
       gCopperBottom.add(coatB);
+    }
+    const fillBottom = mergeParts([positionsOf(ringsGeo(copperFillBottomGroups, -T - 0.011, fillBottomNets, netIdOf))]);
+    const mFillB = meshFrom(fillBottom, matCopperFillBottom, 'copperFillBottom');
+    if (mFillB) {
+      attachNets(mFillB, fillBottomNets, 'Copper fill');
+      netTargets.push(mFillB);
+      gCopperBottom.add(mFillB);
+      const coatFB = meshFrom(mFillB.geometry, matResist, 'resistBottomFill');
+      if (coatFB) gCopperBottom.add(coatFB);
     }
     const mLogoB = meshFrom(ringsGeo(maskLogoBottomGroups, -T - 0.0128), matCopperBottom, 'maskOpenBottom');
     if (mLogoB) gCopperBottom.add(mLogoB);
@@ -645,8 +667,8 @@ export async function buildBoard(data, opts = {}) {
    * the Solid look: X-ray mode shows it at its depth in the stack (layer 21
    * is the first one below the top face, so a 4-layer board puts it a quarter
    * of the way down), one tint per layer so a signal layer can be told from
-   * a ground plane. Traces read at near-full opacity; large areas (pours,
-   * planes) stay faint so they tint the board instead of hiding it. */
+   * a ground plane. Traces stay solid; large areas (pours, planes) stay
+   * faint so they tint the board instead of hiding it. */
   const gCopperInner = groupFor('copperInner');
   // magenta, violet, coral, lime… — chosen to sit apart from the top face's
   // copper finish (gold/silver) and the bottom face's cyan
@@ -666,10 +688,10 @@ export async function buildBoard(data, opts = {}) {
       const tint = INNER_TINTS[i % INNER_TINTS.length];
       const matTrace = new THREE.MeshStandardMaterial({
         color: tint, metalness: 0.55, roughness: 0.34, side: THREE.DoubleSide,
-        transparent: true, opacity: 0.78, depthWrite: false,
+        transparent: true, opacity: 1.0, depthWrite: false,
       });
       const matPour = matTrace.clone();
-      matPour.opacity = 0.30;
+      matPour.opacity = 0.05;
       innerMats.push({ m: matTrace, baseOpacity: matTrace.opacity }, { m: matPour, baseOpacity: matPour.opacity });
 
       const fillGroups = [];
@@ -1018,22 +1040,28 @@ export async function buildBoard(data, opts = {}) {
       base: { transparent: m.transparent, opacity: m.opacity, depthWrite: m.depthWrite },
     });
   };
-  xrayMat(matBoardTop, 0.11);
-  xrayMat(matBoardEdge, 0.18);
-  xrayMat(matCopper, 0.62);
-  xrayMat(matCopperBottom, 0.68);
-  xrayMat(matCopperPour, 0.25);
-  xrayMat(matCopperPourBottom, 0.26);
-  xrayMat(matPad, 0.95);
-  xrayMat(matPadBottom, 0.95);
-  xrayMat(matResist, 0.15);
-  xrayMat(matHole, 0.35);
-  xrayMat(matSilk, 0.34);
-  for (const m of silkMats) xrayMat(m, 0.40);
-  xrayMat(matCopperText, 0.62);
-  xrayMat(matCopperTextBottom, 0.68);
-  for (const m of copperTextMats) xrayMat(m, 0.62);
-  for (const m of copperTextBottomMats) xrayMat(m, 0.68);
+  // X-ray intent: look through the board to the far-side traces.  The
+  // substrate and the big copper pours (GND/power planes) fade almost away,
+  // while traces, pads and vias stay solid so both copper layers read
+  // clearly at once (bottom copper shifts to cyan below).
+  xrayMat(matBoardTop, 0.04);
+  xrayMat(matBoardEdge, 0.10);
+  xrayMat(matCopper, 1.0);
+  xrayMat(matCopperBottom, 1.0);
+  xrayMat(matCopperPour, 0.03);
+  xrayMat(matCopperPourBottom, 0.05);
+  xrayMat(matCopperFill, 0.04);
+  xrayMat(matCopperFillBottom, 0.06);
+  xrayMat(matPad, 1.0);
+  xrayMat(matPadBottom, 1.0);
+  xrayMat(matResist, 0.06);
+  xrayMat(matHole, 0.14);
+  xrayMat(matSilk, 0.16);
+  for (const m of silkMats) xrayMat(m, 0.20);
+  xrayMat(matCopperText, 1.0);
+  xrayMat(matCopperTextBottom, 1.0);
+  for (const m of copperTextMats) xrayMat(m, 1.0);
+  for (const m of copperTextBottomMats) xrayMat(m, 1.0);
 
   // colour blend from a solid-look colour to its X-ray tint by xrayT
   const _mixA = new THREE.Color(), _mixB = new THREE.Color();
@@ -1052,12 +1080,16 @@ export async function buildBoard(data, opts = {}) {
     for (const m of silkMats) m.color.setHex(th.silk);
 
     matCopper.color.setHex(fi.color); matCopper.roughness = fi.rough;
+    matCopperFill.color.setHex(fi.color); matCopperFill.roughness = fi.rough;
     matPad.color.setHex(fi.color); matPad.roughness = roughPad;
     for (const m of copperTextMats) { m.color.setHex(fi.color); m.roughness = roughPad; }
 
     mixHex(matCopperBottom.color, fi.color, XRAY_TINT.copper, t);
     matCopperBottom.roughness = fi.rough + (0.34 - fi.rough) * t;
     matCopperBottom.metalness = 0.95 + (0.55 - 0.95) * t;
+    mixHex(matCopperFillBottom.color, fi.color, XRAY_TINT.copper, t);
+    matCopperFillBottom.roughness = matCopperBottom.roughness;
+    matCopperFillBottom.metalness = matCopperBottom.metalness;
     mixHex(matPadBottom.color, fi.color, XRAY_TINT.pad, t);
     matPadBottom.roughness = roughPad + (0.30 - roughPad) * t;
     matPadBottom.metalness = 0.95 + (0.60 - 0.95) * t;
@@ -1089,11 +1121,13 @@ export async function buildBoard(data, opts = {}) {
   // (as at first) made every hole stick out of the board in 3D.  The board's
   // drill cut-outs still reveal them inside the holes.
   const XRAY_TIER = {
-    poursTop: ['top', 0], copperTop: ['top', 1], 'copperTop:text': ['top', 1.5], resistTop: ['top', 2],
+    poursTop: ['top', 0], copperFillTop: ['top', 0.5], copperTop: ['top', 1], 'copperTop:text': ['top', 1.5],
+    resistTopFill: ['top', 2], resistTop: ['top', 2.1],
     voidsTop: ['top', 2.5], maskOpenTop: ['top', 3], padsTop: ['top', 4], viaRingsTop: ['top', 5],
     viaResistTop: ['top', 6], silkTopStrokes: ['top', 7], silkTopFills: ['top', 7.2], 'silkTop:text': ['top', 9],
-    poursBottom: ['bottom', 0], copperBottom: ['bottom', 1], 'copperBottom:text': ['bottom', 1.5],
-    resistBottom: ['bottom', 2], voidsBottom: ['bottom', 2.5], maskOpenBottom: ['bottom', 3],
+    poursBottom: ['bottom', 0], copperFillBottom: ['bottom', 0.5], copperBottom: ['bottom', 1],
+    'copperBottom:text': ['bottom', 1.5], resistBottomFill: ['bottom', 2], resistBottom: ['bottom', 2.1],
+    voidsBottom: ['bottom', 2.5], maskOpenBottom: ['bottom', 3],
     padsBottom: ['bottom', 4], viaRingsBottom: ['bottom', 5], viaResistBottom: ['bottom', 6],
     silkBottomStrokes: ['bottom', 7], silkBottomFills: ['bottom', 7.2], 'silkBottom:text': ['bottom', 9],
     barrels: ['mid', 0],
@@ -1938,8 +1972,8 @@ export async function buildBoard(data, opts = {}) {
     innerLayers: innerLegend,
     bounds: { w: bb.w, h: bb.h, cx: bb.cx, cy: bb.cy, thickness: T },
     mats: {
-      matBoardTop, matBoardEdge, matCopper, matCopperBottom, matCopperPour,
-      matCopperPourBottom, matResist, matPad, matPadBottom, matSilk, matHole,
+      matBoardTop, matBoardEdge, matCopper, matCopperBottom, matCopperFill, matCopperFillBottom,
+      matCopperPour, matCopperPourBottom, matResist, matPad, matPadBottom, matSilk, matHole,
     },
     setTheme(name) {
       if (!BOARD_THEMES[name]) return;
