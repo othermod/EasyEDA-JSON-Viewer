@@ -1,0 +1,25 @@
+# ---- 3D part models: downloaded + optimised with the tools, never committed
+#    node tools/fetch_models.mjs boards/<board>.json  → models3d/*.glb + manifest.json
+#    node tools/optimize_models.mjs                   → web-sized copies
+models3d/*
+!models3d/README.md
+
+# ---- Site content (per deployment): board exports, catalogue, card images
+boards/
+thumbs/
+boards.json
+
+# ---- Deployment settings are site specific; credentials stay in ~/.netrc
+deploy.json
+
+# ---- Build output and tooling
+.build/
+__pycache__/
+node_modules/
+*.log
+
+# ---- Editors / OS
+.vscode/
+.idea/
+.DS_Store
+*.swp

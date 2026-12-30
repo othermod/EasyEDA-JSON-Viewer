@@ -1,0 +1,23 @@
+{
+  "name": "easyeda-json-viewer",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Offline browser viewer for EasyEDA Standard PCB source files, built on three.js",
+  "type": "module",
+  "scripts": {
+    "serve": "python3 serve.py",
+    "catalog": "node tools/catalog.mjs",
+    "thumbs": "node tools/thumbs.mjs",
+    "models": "node tools/fetch_models.mjs",
+    "optimize": "node tools/optimize_models.mjs",
+    "deploy": "python3 tools/deploy.py",
+    "bump": "node tools/bump.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "devDependencies": {
+    "gltfpack": "^1.3.0",
+    "playwright": "^1.66.0"
+  }
+}

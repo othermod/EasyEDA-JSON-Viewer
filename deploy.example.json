@@ -1,0 +1,11 @@
+{
+  "host": "ftp.example.com",
+  "connect_host": "ftp.example.com",
+  "tls_host": "ftp.example.com",
+  "remote_dir": "/domains/example.com/public_html/pcb",
+  "url": "https://www.example.com/pcb/",
+  "homepage": "https://www.example.com/",
+
+  "title": "My Project · PCB Viewer",
+  "description": "Interactive 3D views of my project's PCBs — every trace, part and net, right in your browser."
+}
