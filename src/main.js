@@ -9,9 +9,9 @@
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { parsePCB } from './parser.js?v=52';
-import { buildBoard, BOARD_THEMES, COPPER_FINISHES } from './build.js?v=52';
-import { loadCatalog, createGallery } from './gallery.js?v=52';
+import { parsePCB } from './parser.js?v=53';
+import { buildBoard, BOARD_THEMES, COPPER_FINISHES } from './build.js?v=53';
+import { loadCatalog, createGallery } from './gallery.js?v=53';
 
 /* ---------------- DOM ---------------- */
 const $ = (id) => document.getElementById(id);
@@ -50,6 +50,11 @@ const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x0b0d12);
 
 const camera3d = new THREE.PerspectiveCamera(38, window.innerWidth / window.innerHeight, 0.5, 4000);
+// Board coordinates lie in the XZ plane (thickness along Y); the board's
+// vertical axis is Z, just like in the 2D view. Keeping the camera roll tied
+// to it makes horizontal drags orbit around the vertical axis (left/right)
+// instead of spinning around the board normal or flipping front-to-back.
+camera3d.up.set(0, 0, -1);
 camera3d.position.set(60, 50, 80);
 
 // Flat 2D view: orthographic, straight top/bottom, pan + zoom only.
@@ -239,14 +244,14 @@ function syncOptsFromControls() {
 /* ---------------- camera presets ---------------- */
 const PRESETS = ['iso', 'front', 'edge', 'side', 'back', 'corner'];
 const PRESET_DIRS = {
-  front: [0, 1, 1e-4],
+  front: [0, 1, 0],
   edge: [0, 0.22, 1.05],
   side: [1.12, 0.28, 0],
-  // tiny -Z offset mirrors the board horizontally (physical flip around the
-  // vertical axis) so back-side silkscreen text reads correctly
-  back: [0, -1, -1e-4],
-  corner: [0.46, 0.36, 0.56],
-  iso: [0.64, 0.54, 0.80],
+  // viewed from below so the board mirrors horizontally (physical flip around
+  // the vertical axis) and back-side silkscreen text reads correctly
+  back: [0, -1, 0],
+  corner: [0.72, 0.62, 0.32],
+  iso: [0.55, 0.78, 0.30],
 };
 let tween = null;
 
@@ -256,7 +261,7 @@ function fitDistance(dir, vfovDeg, aspect, margin = 1.14) {
   const b = boardApi?.bounds || { w: 100, h: 100, thickness: 1.6 };
   // Project the board bbox onto the camera basis and pick the smallest
   // distance that fits both the vertical and horizontal FOV.
-  const right = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), dir);
+  const right = new THREE.Vector3().crossVectors(camera3d.up, dir);
   if (right.lengthSq() < 1e-8) right.set(1, 0, 0);
   right.normalize();
   const up = new THREE.Vector3().crossVectors(dir, right).normalize();

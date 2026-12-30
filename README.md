@@ -109,7 +109,7 @@ all view angles.
 | Input | Action |
 |---|---|
 | **2D** mode (`M` toggles 2D/3D) | drag: pan · wheel: zoom (zooms toward cursor) · no rotation |
-| **3D** mode | drag: orbit · right-drag or two-finger: pan · wheel: zoom |
+| **3D** mode | drag: orbit (horizontal drag turns the board left/right around its vertical axis) · right-drag or two-finger: pan · wheel: zoom |
 | `1`–`6` | view presets: Iso / Front / Edge / Side / Back / Corner (3D); only `2` Front and `5` Back exist in 2D |
 | `space` | turntable auto-rotate (3D only; Spin toggle) |
 | `H` | hide all UI (clean capture) |
