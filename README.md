@@ -113,7 +113,7 @@ all view angles.
 | `space` | turntable auto-rotate (3D only; Spin toggle) |
 | `H` | hide all UI (clean capture) |
 | `S` | save 2× PNG · **📷 4×** button for 4× |
-| `X` | toggle the PCB between Solid and transparent X-ray (same as the **PCB** switch) |
+| `X` | toggle between Solid and the last X-ray transparency level (same as the **X-ray** slider) |
 | `B` | board gallery: open it over the current board, or close it (`Esc` closes it too) |
 | `T` | export the gallery card images for the current board |
 | `R` | reset view (refit current side in 2D, Iso in 3D) · `Esc` clears the selected part / net |
@@ -129,25 +129,27 @@ plain file viewer.
 Bottom bar toggles: **Copper** (show/hide the copper stack — traces, pours and
 their resist coat), **Silk** (silk graphics + free board text such as title
 blocks), **Labels** (component labels only: designators and values), **Parts**,
-**PCB**, **Spin**; board colour themes, copper finish (ENIG gold / silver / bare
-copper) and board thickness (0.8–2.0 mm). Toggle states, board options and the
+**Spin**; the **X-ray** transparency slider (0 % = Solid … 100 % = full X-ray),
+board colour themes, copper finish (ENIG gold / silver / bare copper) and board
+thickness (0.8–2.0 mm). Toggle states, the X-ray level, board options and the
 2D/3D mode persist in localStorage. Front/Back 2D views are mirrored like
 physically turning the board over, so back-side silkscreen reads correctly.
 
-Turning **PCB** off (or pressing `X`) switches to **X-ray** mode: the substrate
-fades to a faint glassy tint and the top/bottom copper, pours, pads and
-silkscreen are drawn translucent without occluding each other, so traces and
-pads on both sides are visible together from Front, Back or any 3D angle. In
-this mode bottom-side metal is tinted cool cyan while top-side metal keeps the
-selected finish, making the two layers easy to tell apart. On a multilayer
-board the **inner layers** take part at their real depth in the stack — tracks,
-copper areas and planes — each in its own colour (magenta, violet, … from the
-top inner layer down), named by a legend that appears in the control bar; they
-take part in net hover/click like surface copper. Inner copper is never shown
-in Solid mode, where it sits inside the opaque board. Net hover/click works
-through the transparent board and still highlights the whole net on both sides;
-turn **Parts** off as well to uncover copper hidden under component bodies.
-Switching PCB back on restores the exact opaque layered look.
+Pulling the **X-ray** slider right fades the PCB continuously: the substrate
+turns into a glassy tint and the top/bottom copper, pours, pads and silkscreen
+become translucent without occluding each other, so traces and pads on both
+sides are visible together from Front, Back or any 3D angle. Bottom-side metal
+warms from the copper finish to cool cyan as the slider goes right while
+top-side metal keeps the selected finish, making the two layers easy to tell
+apart. On a multilayer board the **inner layers** fade in at their real depth
+in the stack — tracks, copper areas and planes — each in its own colour
+(magenta, violet, … from the top inner layer down), named by a legend that
+appears in the control bar; they take part in net hover/click like surface
+copper. Inner copper is never shown at 0 %, where it sits inside the opaque
+board. Net hover/click works through the transparent board and still
+highlights the whole net on both sides; turn **Parts** off as well to uncover
+copper hidden under component bodies. At 100 % the look is the classic full
+X-ray view; returning the slider to 0 % restores the exact opaque layered look.
 
 The board theme tints the mask colour. Mask over bare substrate is a darker,
 matte shade; copper pours use the full mask colour with a slight sheen, and the

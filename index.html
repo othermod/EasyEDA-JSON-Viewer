@@ -117,6 +117,17 @@
   .toggle input:checked + .sw { background: rgba(217,180,95,0.5); }
   .toggle input:checked + .sw::after { transform: translateX(13px); background: #fff; }
   .toggle.disabled { opacity: 0.35; pointer-events: none; }
+
+  /* X-ray transparency slider (0 = Solid … 100% = full X-ray) */
+  .xray-ctl { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; user-select: none; white-space: nowrap; }
+  .xray-ctl input[type=range] {
+    width: 84px; height: 16px; margin: 0; padding: 0;
+    background: transparent; accent-color: #69d8ff; cursor: pointer;
+  }
+  .xray-ctl .xray-val {
+    min-width: 30px; text-align: right; font-size: 11px; color: var(--text-dim);
+    font-variant-numeric: tabular-nums;
+  }
   button[hidden] { display: none; }
 
   /* info card */
@@ -395,7 +406,7 @@
     <label class="toggle"><input type="checkbox" id="chk-silk" checked><span class="sw"></span>Silk</label>
     <label class="toggle" title="Component labels: designators & values. Board/title text follows Silk."><input type="checkbox" id="chk-labels" checked><span class="sw"></span>Labels</label>
     <label class="toggle"><input type="checkbox" id="chk-parts" checked><span class="sw"></span>Parts</label>
-    <label class="toggle" title="PCB substrate (X). Turn off for X-ray: the board turns transparent so copper, pads and silkscreen on both faces show together (bottom copper turns cyan; inner layers get their own colour)."><input type="checkbox" id="chk-pcb" checked><span class="sw"></span>PCB</label>
+    <label class="xray-ctl" title="X-ray transparency (X toggles Solid ↔ X-ray). Slide right to fade the PCB substrate: copper, pads and silkscreen on both faces show together (bottom copper turns cyan; inner layers get their own colour)."><span>X-ray</span><input type="range" id="rng-xray" min="0" max="100" step="1" value="0" aria-label="X-ray transparency"><span id="xray-val" class="xray-val">0%</span></label>
     <label class="toggle" id="lbl-rotate" title="Turntable auto-rotate (3D mode only)"><input type="checkbox" id="chk-rotate"><span class="sw"></span>Spin</label>
   </div>
   <div class="sep" id="xray-sep"></div>
@@ -455,7 +466,7 @@
 <div id="net-tip"><span class="swatch"></span><span id="net-tip-name"></span><span id="net-tip-kind"></span><span id="net-tip-hint">click to highlight</span></div>
 
 <div id="hints">
-  <kbd>1</kbd>–<kbd>6</kbd> views · <kbd>M</kbd> 2D/3D · <kbd>X</kbd> x-ray · <kbd>B</kbd> boards · <kbd>H</kbd> hide UI · <kbd>S</kbd> capture · <kbd>R</kbd> reset
+  <kbd>1</kbd>–<kbd>6</kbd> views · <kbd>M</kbd> 2D/3D · <kbd>X</kbd> solid/x-ray · <kbd>B</kbd> boards · <kbd>H</kbd> hide UI · <kbd>S</kbd> capture · <kbd>R</kbd> reset
 </div>
 
 <div id="gallery" aria-label="Board gallery">
@@ -492,6 +503,6 @@
   }
 }
 </script>
-<script type="module" src="./src/main.js?v=42"></script>
+<script type="module" src="./src/main.js?v=43"></script>
 </body>
 </html>

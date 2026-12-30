@@ -9,9 +9,9 @@
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { parsePCB } from './parser.js?v=42';
-import { buildBoard, BOARD_THEMES, COPPER_FINISHES } from './build.js?v=42';
-import { loadCatalog, createGallery } from './gallery.js?v=42';
+import { parsePCB } from './parser.js?v=43';
+import { buildBoard, BOARD_THEMES, COPPER_FINISHES } from './build.js?v=43';
+import { loadCatalog, createGallery } from './gallery.js?v=43';
 
 /* ---------------- DOM ---------------- */
 const $ = (id) => document.getElementById(id);
@@ -198,8 +198,14 @@ const opts = { theme: 'green', finish: 'gold', thickness: 1.6 };
 const PREF_KEY = 'pcb3d-viewer-prefs';
 const PREF_CONTROLS = [
   ['chk-copper', 'copper'], ['chk-silk', 'silk'], ['chk-labels', 'labels'],
-  ['chk-parts', 'parts'], ['chk-rotate', 'spin'], ['chk-pcb', 'pcb'],
+  ['chk-parts', 'parts'], ['chk-rotate', 'spin'],
 ];
+/** X-ray transparency slider level, 0 (Solid) … 1 (full X-ray). */
+const xrayLevel = () => Math.min(1, Math.max(0, (parseFloat($('rng-xray').value) || 0) / 100));
+const setXraySlider = (pct) => {
+  $('rng-xray').value = String(Math.round(Math.min(100, Math.max(0, pct))));
+  $('xray-val').textContent = $('rng-xray').value + '%';
+};
 function readPrefs() {
   try { return JSON.parse(localStorage.getItem(PREF_KEY) || '{}'); } catch { return {}; }
 }
@@ -207,6 +213,7 @@ function savePrefs() {
   const p = {
     theme: $('sel-theme').value, finish: $('sel-finish').value,
     thickness: $('sel-thickness').value, mode: viewMode,
+    xray: xrayLevel(),
   };
   for (const [id, key] of PREF_CONTROLS) p[key] = $(id).checked;
   try { localStorage.setItem(PREF_KEY, JSON.stringify(p)); } catch { /* private mode */ }
@@ -216,6 +223,8 @@ function applyPrefsToControls() {
   for (const [id, key] of PREF_CONTROLS) {
     if (typeof p[key] === 'boolean') $(id).checked = p[key];
   }
+  if (typeof p.xray === 'number') setXraySlider(p.xray * 100);
+  else if (p.pcb === false) setXraySlider(100); // older saved prefs: PCB off = full X-ray
   if (p.theme) $('sel-theme').value = p.theme;
   if (p.finish) $('sel-finish').value = p.finish;
   if (p.thickness) $('sel-thickness').value = p.thickness;
@@ -1078,7 +1087,7 @@ async function composeThumbs(views) {
 async function exportThumbs({ download = true } = {}) {
   if (!boardApi) return null;
   // canonical look for card images, whatever the viewer's current state
-  const look = { xray: boardApi.isXray?.() };
+  const look = { xray: boardApi.getXray?.() ?? (boardApi.isXray?.() ? 1 : 0) };
   const layerVis = {};
   for (const [k, layer] of Object.entries(boardApi.layers)) layerVis[k] = layer.visible;
   try {
@@ -1125,7 +1134,14 @@ function wireUI() {
     boardApi.layers.bodies.visible = e.target.checked;
     boardApi.layers.models.visible = e.target.checked;
   });
-  $('chk-pcb').addEventListener('change', (e) => { boardApi?.setXray(!e.target.checked); syncXrayLegend(); });
+  $('rng-xray').addEventListener('input', (e) => {
+    const pct = parseFloat(e.target.value) || 0;
+    if (pct > 0) lastXrayPct = pct;
+    $('xray-val').textContent = pct + '%';
+    boardApi?.setXray(pct / 100);
+    syncXrayLegend();
+  });
+  $('rng-xray').addEventListener('change', savePrefs);
   $('chk-rotate').addEventListener('change', (e) => { controls.autoRotate = e.target.checked && viewMode === '3d'; });
   $('btn-2d').addEventListener('click', () => setViewMode('2d'));
   $('btn-3d').addEventListener('click', () => setViewMode('3d'));
@@ -1179,9 +1195,12 @@ function wireUI() {
     }
     else if (k === 's') capture(2);
     else if (k === 'x') {
-      const c = $('chk-pcb');
-      c.checked = !c.checked;
-      c.dispatchEvent(new Event('change', { bubbles: true }));
+      // Solid ↔ X-ray shortcut: back to the last transparency level used
+      const rng = $('rng-xray');
+      const cur = parseFloat(rng.value) || 0;
+      setXraySlider(cur > 0 ? 0 : (lastXrayPct || 100));
+      rng.dispatchEvent(new Event('input', { bubbles: true }));
+      savePrefs();
     }
     else if (k === 'r') resetView();
     else if (k === 't') exportThumbs();
@@ -1223,16 +1242,18 @@ function applyToggles() {
   boardApi.layers.models.visible = $('chk-parts').checked;
   boardApi.setTheme(opts.theme);
   boardApi.setFinish(opts.finish);
-  boardApi.setXray(!$('chk-pcb').checked);
+  boardApi.setXray(xrayLevel());
+  $('xray-val').textContent = $('rng-xray').value + '%';
   syncXrayLegend();
 }
 
 /** X-ray mode shows a multilayer board's inner copper, one tint per layer;
  *  the legend in the control bar names them. Nothing to show in Solid mode or
  *  on a two-layer board. */
+let lastXrayPct = 100; // keyboard X restores this level
 let legendFor = null;
 function syncXrayLegend() {
-  const show = !!boardApi && !!boardApi.isXray?.() && boardApi.innerLayers?.length > 0;
+  const show = !!boardApi && (boardApi.getXray?.() || 0) > 0.02 && boardApi.innerLayers?.length > 0;
   const box = $('xray-legend');
   if (show && legendFor !== boardApi) {
     box.textContent = '';

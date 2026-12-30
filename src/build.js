@@ -9,7 +9,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import {
   strokeContours, nestRings, ensureCCW, ensureCW, circleRing, pointInRing, ringArea,
-} from './geom.js?v=42';
+} from './geom.js?v=43';
 
 const num = (s) => parseFloat(s) || 0;
 const U = 0.254;
@@ -627,6 +627,7 @@ export async function buildBoard(data, opts = {}) {
   // copper finish (gold/silver) and the bottom face's cyan
   const INNER_TINTS = [0xff5ec8, 0x8f7bff, 0xff7a4d, 0xb6ff4d, 0x5ea8ff, 0xffe066];
   const innerLegend = []; // [{layer, name, color}] top to bottom
+  const innerMats = [];   // [{m, baseOpacity}]: faded in by the X-ray slider
   let copperRevealed = visOn('Track');
   {
     const recs = data.innerCopper || [];
@@ -644,6 +645,7 @@ export async function buildBoard(data, opts = {}) {
       });
       const matPour = matTrace.clone();
       matPour.opacity = 0.30;
+      innerMats.push({ m: matTrace, baseOpacity: matTrace.opacity }, { m: matPour, baseOpacity: matPour.opacity });
 
       const fillGroups = [];
       for (const f of rec.fills) for (const g of nestRings(f.rings)) { g.net = f.net || ''; fillGroups.push(g); }
@@ -968,16 +970,16 @@ export async function buildBoard(data, opts = {}) {
   }
 
   /* ---- X-ray / transparent PCB --------------------------------------
-   * Turning the PCB off fades the substrate and renders both copper stacks
-   * translucent without depth writes, so top and bottom traces, pours and
-   * pads are all visible at once from either face.  Bottom-side metal is
-   * tinted cool cyan in this mode to keep the two sides distinguishable.
-   * Baseline material properties are recorded here so switching back to
-   * Solid restores the normal layered look exactly. */
+   * The X-ray slider (0 = Solid … 1 = full X-ray) fades the substrate and
+   * renders both copper stacks translucent without depth writes, so top and
+   * bottom traces, pours and pads are all visible at once from either face.
+   * Bottom-side metal is tinted cool cyan in this mode to keep the two sides
+   * distinguishable. Baseline material properties are recorded here so
+   * returning the slider to 0 restores the normal layered look exactly. */
   const XRAY_TINT = { copper: 0x69d8ff, pad: 0x8ee8ff, pour: 0x2a86a6 };
   let curTheme = BOARD_THEMES[opts.theme] ? opts.theme : 'green';
   let curFinish = COPPER_FINISHES[opts.finish] ? opts.finish : 'gold';
-  let xrayOn = false;
+  let xrayT = 0; // 0 = Solid, 1 = full X-ray
   const xrayPlan = [];
   const xrayMat = (m, opacity) => {
     if (!m || xrayPlan.some(e => e.m === m)) return;
@@ -1003,13 +1005,19 @@ export async function buildBoard(data, opts = {}) {
   for (const m of copperTextMats) xrayMat(m, 0.62);
   for (const m of copperTextBottomMats) xrayMat(m, 0.68);
 
+  // colour blend from a solid-look colour to its X-ray tint by xrayT
+  const _mixA = new THREE.Color(), _mixB = new THREE.Color();
+  const mixHex = (target, solidHex, xrayHex, t) =>
+    target.copy(_mixA.setHex(solidHex)).lerp(_mixB.setHex(xrayHex), t);
+
   function applyBoardPalette() {
     const th = BOARD_THEMES[curTheme], fi = COPPER_FINISHES[curFinish];
+    const t = xrayT;
     const roughPad = Math.max(0.18, fi.rough - 0.08);
     matBoardTop.color.setHex(th.top).multiplyScalar(SUBSTRATE_SHADE);
     matBoardEdge.color.setHex(th.edge);
     matCopperPour.color.setHex(th.top);
-    matCopperPourBottom.color.setHex(xrayOn ? XRAY_TINT.pour : th.top);
+    mixHex(matCopperPourBottom.color, th.top, XRAY_TINT.pour, t);
     matResist.color.setHex(th.top);
     for (const m of silkMats) m.color.setHex(th.silk);
 
@@ -1017,34 +1025,40 @@ export async function buildBoard(data, opts = {}) {
     matPad.color.setHex(fi.color); matPad.roughness = roughPad;
     for (const m of copperTextMats) { m.color.setHex(fi.color); m.roughness = roughPad; }
 
-    const bCopper = xrayOn ? XRAY_TINT.copper : fi.color;
-    matCopperBottom.color.setHex(bCopper);
-    matCopperBottom.roughness = xrayOn ? 0.34 : fi.rough;
-    matCopperBottom.metalness = xrayOn ? 0.55 : 0.95;
-    const bPad = xrayOn ? XRAY_TINT.pad : fi.color;
-    matPadBottom.color.setHex(bPad);
-    matPadBottom.roughness = xrayOn ? 0.30 : roughPad;
-    matPadBottom.metalness = xrayOn ? 0.60 : 0.95;
+    mixHex(matCopperBottom.color, fi.color, XRAY_TINT.copper, t);
+    matCopperBottom.roughness = fi.rough + (0.34 - fi.rough) * t;
+    matCopperBottom.metalness = 0.95 + (0.55 - 0.95) * t;
+    mixHex(matPadBottom.color, fi.color, XRAY_TINT.pad, t);
+    matPadBottom.roughness = roughPad + (0.30 - roughPad) * t;
+    matPadBottom.metalness = 0.95 + (0.60 - 0.95) * t;
     for (const m of copperTextBottomMats) {
-      m.color.setHex(bCopper);
-      m.roughness = xrayOn ? 0.34 : roughPad;
-      m.metalness = xrayOn ? 0.55 : 0.95;
+      mixHex(m.color, fi.color, XRAY_TINT.copper, t);
+      m.roughness = roughPad + (0.34 - roughPad) * t;
+      m.metalness = 0.95 + (0.55 - 0.95) * t;
     }
   }
   applyBoardPalette();
 
-  function setXray(on) {
-    on = !!on;
-    if (on === xrayOn) return;
-    xrayOn = on;
+  function applyXrayLevel() {
+    const t = xrayT;
     for (const e of xrayPlan) {
-      const tr = on || e.base.transparent;
+      const op = t <= 0 ? e.base.opacity : e.base.opacity + (e.opacity - e.base.opacity) * t;
+      const tr = e.base.transparent || op < 0.999;
       if (e.m.transparent !== tr) { e.m.transparent = tr; e.m.needsUpdate = true; }
-      e.m.opacity = on ? e.opacity : e.base.opacity;
-      e.m.depthWrite = on ? false : e.base.depthWrite;
+      e.m.opacity = op;
+      e.m.depthWrite = t > 0 ? false : e.base.depthWrite;
     }
+    for (const it of innerMats) it.m.opacity = it.baseOpacity * t;
     applyBoardPalette();
-    gCopperInner.visible = on && copperRevealed;
+    gCopperInner.visible = copperRevealed && t > 0;
+  }
+
+  /** v: 0 = Solid … 1 = full X-ray (booleans are accepted for convenience). */
+  function setXray(v) {
+    const t = v === true ? 1 : v === false ? 0 : Math.min(1, Math.max(0, Number(v) || 0));
+    if (t === xrayT) return;
+    xrayT = t;
+    applyXrayLevel();
   }
 
   /* ---- procedural bodies (fallback where no 3D model) ---- */
@@ -1844,16 +1858,18 @@ export async function buildBoard(data, opts = {}) {
       curFinish = name;
       applyBoardPalette();
     },
-    /** X-ray mode: fade the substrate and both copper stacks so top and bottom
-     *  traces/pads show together; bottom-side metal turns cyan. */
+    /** X-ray transparency: 0 = Solid … 1 = full X-ray (fades the substrate and
+     *  both copper stacks so top and bottom traces/pads show together;
+     *  bottom-side metal turns cyan). isXray() is true once it is > 0. */
     setXray,
-    isXray: () => xrayOn,
+    isXray: () => xrayT > 0,
+    getXray: () => xrayT,
     /** show/hide the copper stack (traces, fills, pours and their resist coat) */
     setReveal(reveal) {
       copperRevealed = reveal;
       gCopperTop.visible = reveal;
       gCopperBottom.visible = reveal;
-      gCopperInner.visible = reveal && xrayOn;
+      gCopperInner.visible = reveal && xrayT > 0;
     },
     dispose() {
       root.traverse(o => {
