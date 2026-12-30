@@ -119,7 +119,7 @@ all view angles.
 | `T` | export the gallery card images for the current board |
 | `R` | reset view (refit current side in 2D, Iso in 3D) · `Esc` clears the selected part / net |
 | hover a trace, pad or via | tooltip with the net name and object kind |
-| click a trace, pad or via | highlights all traces, pads, vias and pours on that net (net card shows object counts); large copper pours/fills are not pick targets, so a ground plane does not get selected by accident |
+| click a trace, pad or via | highlights all traces, pads, vias and pours on that net (net card shows object counts); GND pours/fills are not pick targets, so a ground plane does not get selected by accident, while non-GND pours/fills behave like traces |
 | click a part | info card (ref, value, MPN, LCSC link) + **Focus camera** |
 
 With a catalogue, the landing page is the gallery (`?board=<id>` opens a board,
@@ -138,8 +138,8 @@ physically turning the board over, so back-side silkscreen reads correctly.
 
 Pulling the **X-ray** slider right fades the PCB continuously with the goal of
 seeing the far-side traces from the front: the substrate, solder resist,
-silkscreen and the big copper pours / solid fills (GND and power planes) fade
-almost completely away, while traces, pads and vias stay solid on both faces so
+silkscreen and GND copper pours / solid fills fade almost completely away,
+while traces, pads, vias and non-GND pours/fills stay solid on both faces so
 they never disappear. Bottom-side copper shifts from the selected finish to
 cool cyan as the slider goes right while top-side copper keeps the finish,
 making the two layers easy to tell apart even where they cross. On a

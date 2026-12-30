@@ -9,7 +9,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import {
   strokeContours, nestRings, ensureCCW, ensureCW, circleRing, pointInRing, ringArea,
-} from './geom.js?v=57';
+} from './geom.js?v=58';
 
 const num = (s) => parseFloat(s) || 0;
 const U = 0.254;
@@ -405,6 +405,11 @@ export async function buildBoard(data, opts = {}) {
     envMapIntensity: 0.22,
   });
   const matCopperPourBottom = matCopperPour.clone();
+  // non-GND pours behave like traces: solid in X-ray and selectable; their
+  // own material clones keep the Solid look while blending to trace colours
+  const matCopperPourOther = matCopperPour.clone();
+  const matCopperPourBottomOther = matCopperPourBottom.clone();
+  const isGroundNet = (net) => /GND/i.test(net || '');
   // Translucent solder-resist film over copper covered by the mask (traces,
   // copper regions and tented via annular rings). 76% film lets the metallic
   // finish warm the track while the pour clearance geometry (dark substrate
@@ -595,10 +600,20 @@ export async function buildBoard(data, opts = {}) {
 
   const netTargets = [];
   {
-    const topNets = [], bottomNets = [], fillTopNets = [], fillBottomNets = [];
-    const pourTopNets = [], pourBottomNets = [];
+    const fillTopGndGroups = [], fillTopOtherGroups = [];
+    const fillBottomGndGroups = [], fillBottomOtherGroups = [];
+    for (const g of copperFillTopGroups) (isGroundNet(g.net) ? fillTopGndGroups : fillTopOtherGroups).push(g);
+    for (const g of copperFillBottomGroups) (isGroundNet(g.net) ? fillBottomGndGroups : fillBottomOtherGroups).push(g);
+    const pourTopGnd = [], pourTopOther = [];
+    const pourBottomGnd = [], pourBottomOther = [];
+    for (const g of poursTop) (isGroundNet(g.net) ? pourTopGnd : pourTopOther).push(g);
+    for (const g of poursBottom) (isGroundNet(g.net) ? pourBottomGnd : pourBottomOther).push(g);
+
+    // non-GND fills render with the trace stacks so they stay solid/selectable
+    const topNets = [], bottomNets = [];
     const strokeTop = strokesGeo(copperTop, 0.012, topNets, netIdOf);
-    const geo = mergeParts([positionsOf(strokeTop)]);
+    const fillOtherTop = ringsGeo(fillTopOtherGroups, 0.011, topNets, netIdOf);
+    const geo = mergeParts([positionsOf(strokeTop), positionsOf(fillOtherTop)]);
     const m = meshFrom(geo, matCopper, 'copperTop');
     if (m) {
       attachNets(m, topNets, 'Trace');
@@ -609,7 +624,9 @@ export async function buildBoard(data, opts = {}) {
       const coat = meshFrom(m.geometry, matResist, 'resistTop');
       gCopperTop.add(coat);
     }
-    const fillTop = mergeParts([positionsOf(ringsGeo(copperFillTopGroups, 0.011, fillTopNets, netIdOf))]);
+    // GND solid fills keep the pour treatment (fade in X-ray, not pickable)
+    const fillTopNets = [];
+    const fillTop = mergeParts([positionsOf(ringsGeo(fillTopGndGroups, 0.011, fillTopNets, netIdOf))]);
     const mFill = meshFrom(fillTop, matCopperFill, 'copperFillTop');
     if (mFill) {
       attachNets(mFill, fillTopNets, 'Copper fill');
@@ -624,7 +641,8 @@ export async function buildBoard(data, opts = {}) {
     // island groups of one pour overlap each other; at exactly coplanar z
     // they z-fight into jagged speckle at grazing angles, so stagger each
     // group by a fraction of a micron-per-group (sub-pixel at any zoom)
-    const geoPour = mergeParts(poursTop.map((g, i) => positionsOf(ringsGeo([g], 0.004 + i * 0.00002, pourTopNets, netIdOf))));
+    const pourTopNets = [];
+    const geoPour = mergeParts(pourTopGnd.map((g, i) => positionsOf(ringsGeo([g], 0.004 + i * 0.00002, pourTopNets, netIdOf))));
     const mPour = meshFrom(geoPour, matCopperPour, 'poursTop');
     if (mPour) {
       mPour.visible = visOn('Copper_Area');
@@ -633,8 +651,19 @@ export async function buildBoard(data, opts = {}) {
       netTargets.push(mPour);
       gCopperTop.add(mPour);
     }
+    const pourTopOtherNets = [];
+    const geoPourOther = mergeParts(pourTopOther.map((g, i) => positionsOf(ringsGeo([g], 0.004 + i * 0.00002, pourTopOtherNets, netIdOf))));
+    const mPourOther = meshFrom(geoPourOther, matCopperPourOther, 'poursTopOther');
+    if (mPourOther) {
+      mPourOther.visible = visOn('Copper_Area');
+      attachNets(mPourOther, pourTopOtherNets, 'Copper pour');
+      netTargets.push(mPourOther);
+      gCopperTop.add(mPourOther);
+    }
+
     const strokeBottom = strokesGeo(copperBottom, -T - 0.012, bottomNets, netIdOf);
-    const geoB = mergeParts([positionsOf(strokeBottom)]);
+    const fillOtherBottom = ringsGeo(fillBottomOtherGroups, -T - 0.011, bottomNets, netIdOf);
+    const geoB = mergeParts([positionsOf(strokeBottom), positionsOf(fillOtherBottom)]);
     const mb = meshFrom(geoB, matCopperBottom, 'copperBottom');
     if (mb) {
       attachNets(mb, bottomNets, 'Trace');
@@ -643,7 +672,8 @@ export async function buildBoard(data, opts = {}) {
       const coatB = meshFrom(mb.geometry, matResist, 'resistBottom');
       gCopperBottom.add(coatB);
     }
-    const fillBottom = mergeParts([positionsOf(ringsGeo(copperFillBottomGroups, -T - 0.011, fillBottomNets, netIdOf))]);
+    const fillBottomNets = [];
+    const fillBottom = mergeParts([positionsOf(ringsGeo(fillBottomGndGroups, -T - 0.011, fillBottomNets, netIdOf))]);
     const mFillB = meshFrom(fillBottom, matCopperFillBottom, 'copperFillBottom');
     if (mFillB) {
       attachNets(mFillB, fillBottomNets, 'Copper fill');
@@ -655,10 +685,8 @@ export async function buildBoard(data, opts = {}) {
     }
     const mLogoB = meshFrom(ringsGeo(maskLogoBottomGroups, -T - 0.0128), matCopperBottom, 'maskOpenBottom');
     if (mLogoB) gCopperBottom.add(mLogoB);
-    const geoPourB = mergeParts(poursBottom.map((g, i) => {
-      // keep triNet ordering aligned with poursBottom order
-      return positionsOf(ringsGeo([g], -T - 0.004 - i * 0.00002, pourBottomNets, netIdOf));
-    }));
+    const pourBottomNets = [];
+    const geoPourB = mergeParts(pourBottomGnd.map((g, i) => positionsOf(ringsGeo([g], -T - 0.004 - i * 0.00002, pourBottomNets, netIdOf))));
     const mPourB = meshFrom(geoPourB, matCopperPourBottom, 'poursBottom');
     if (mPourB) {
       mPourB.visible = visOn('Copper_Area');
@@ -666,6 +694,15 @@ export async function buildBoard(data, opts = {}) {
       mPourB.userData.netPickable = false;
       netTargets.push(mPourB);
       gCopperBottom.add(mPourB);
+    }
+    const pourBottomOtherNets = [];
+    const geoPourOtherB = mergeParts(pourBottomOther.map((g, i) => positionsOf(ringsGeo([g], -T - 0.004 - i * 0.00002, pourBottomOtherNets, netIdOf))));
+    const mPourOtherB = meshFrom(geoPourOtherB, matCopperPourBottomOther, 'poursBottomOther');
+    if (mPourOtherB) {
+      mPourOtherB.visible = visOn('Copper_Area');
+      attachNets(mPourOtherB, pourBottomOtherNets, 'Copper pour');
+      netTargets.push(mPourOtherB);
+      gCopperBottom.add(mPourOtherB);
     }
   }
 
@@ -701,21 +738,29 @@ export async function buildBoard(data, opts = {}) {
       matPour.opacity = 0.05;
       innerMats.push({ m: matTrace, baseOpacity: matTrace.opacity }, { m: matPour, baseOpacity: matPour.opacity });
 
-      const fillGroups = [];
-      for (const f of rec.fills) for (const g of nestRings(f.rings)) { g.net = f.net || ''; fillGroups.push(g); }
+      const fillGroups = [], gndFillGroups = [];
+      for (const f of rec.fills) for (const g of nestRings(f.rings)) {
+        g.net = f.net || '';
+        (isGroundNet(g.net) ? gndFillGroups : fillGroups).push(g);
+      }
+      const gndPours = [], otherPours = [];
+      rec.pours.forEach((p, pi) => p.groups.forEach((g) => {
+        g.net = p.net || '';
+        (isGroundNet(g.net) ? gndPours : otherPours).push({ g, pi });
+      }));
       const nets = [];
       const mTrace = meshFrom(mergeParts([
         positionsOf(strokesGeo(rec.tracks, z + 0.004, nets, netIdOf)),
         positionsOf(ringsGeo(fillGroups, z + 0.003, nets, netIdOf)),
+        positionsOf(ringsGeo(otherPours.map(o => o.g), z + 0.002, nets, netIdOf)),
       ]), matTrace, 'innerTraces' + rec.layer);
       // stagger pour groups by a fraction of a micron so coplanar islands
       // don't z-fight (same trick as the outer pours)
       const pourNets = [];
-      const mPour = meshFrom(mergeParts(rec.pours.flatMap((p, pi) =>
-        p.groups.map(g => {
-          g.net = p.net || '';
-          return positionsOf(ringsGeo([g], z + 0.002 - pi * 0.00002, pourNets, netIdOf));
-        }))), matPour, 'innerPours' + rec.layer);
+      const mPour = meshFrom(mergeParts([
+        positionsOf(ringsGeo(gndFillGroups, z + 0.003, pourNets, netIdOf)),
+        ...gndPours.map(({ g, pi }) => positionsOf(ringsGeo([g], z + 0.002 - pi * 0.00002, pourNets, netIdOf))),
+      ]), matPour, 'innerPours' + rec.layer);
 
       if (!mTrace && !mPour) return;
       const g = new THREE.Group();
@@ -1062,6 +1107,8 @@ export async function buildBoard(data, opts = {}) {
   xrayMat(matCopperPourBottom, 0.05);
   xrayMat(matCopperFill, 0.04);
   xrayMat(matCopperFillBottom, 0.06);
+  xrayMat(matCopperPourOther, 1.0);
+  xrayMat(matCopperPourBottomOther, 1.0);
   xrayMat(matPad, 1.0);
   xrayMat(matPadBottom, 1.0);
   xrayMat(matResist, 0.06);
@@ -1086,6 +1133,16 @@ export async function buildBoard(data, opts = {}) {
     matBoardEdge.color.setHex(th.edge);
     matCopperPour.color.setHex(th.top);
     mixHex(matCopperPourBottom.color, th.top, XRAY_TINT.pour, t);
+    // non-GND pours are normal conductors: blend from their Solid masked
+    // look to the trace colours in X-ray (top finish, bottom cyan)
+    matCopperPourOther.color.setHex(th.top);
+    mixHex(matCopperPourOther.color, th.top, fi.color, t);
+    matCopperPourOther.roughness = 0.46 + (fi.rough - 0.46) * t;
+    matCopperPourOther.metalness = 0.95 * t;
+    matCopperPourBottomOther.color.setHex(th.top);
+    mixHex(matCopperPourBottomOther.color, th.top, XRAY_TINT.copper, t);
+    matCopperPourBottomOther.roughness = 0.46 + (0.34 - 0.46) * t;
+    matCopperPourBottomOther.metalness = 0.55 * t;
     matResist.color.setHex(th.top);
     for (const m of silkMats) m.color.setHex(th.silk);
 
@@ -1131,11 +1188,11 @@ export async function buildBoard(data, opts = {}) {
   // (as at first) made every hole stick out of the board in 3D.  The board's
   // drill cut-outs still reveal them inside the holes.
   const XRAY_TIER = {
-    poursTop: ['top', 0], copperFillTop: ['top', 0.5], copperTop: ['top', 1], 'copperTop:text': ['top', 1.5],
+    poursTop: ['top', 0], copperFillTop: ['top', 0.5], poursTopOther: ['top', 0.8], copperTop: ['top', 1], 'copperTop:text': ['top', 1.5],
     resistTopFill: ['top', 2], resistTop: ['top', 2.1],
     voidsTop: ['top', 2.5], maskOpenTop: ['top', 3], padsTop: ['top', 4], viaRingsTop: ['top', 5],
     viaResistTop: ['top', 6], silkTopStrokes: ['top', 7], silkTopFills: ['top', 7.2], 'silkTop:text': ['top', 9],
-    poursBottom: ['bottom', 0], copperFillBottom: ['bottom', 0.5], copperBottom: ['bottom', 1],
+    poursBottom: ['bottom', 0], copperFillBottom: ['bottom', 0.5], poursBottomOther: ['bottom', 0.8], copperBottom: ['bottom', 1],
     'copperBottom:text': ['bottom', 1.5], resistBottomFill: ['bottom', 2], resistBottom: ['bottom', 2.1],
     voidsBottom: ['bottom', 2.5], maskOpenBottom: ['bottom', 3],
     padsBottom: ['bottom', 4], viaRingsBottom: ['bottom', 5], viaResistBottom: ['bottom', 6],
