@@ -260,6 +260,12 @@ as procedural bodies.
 - Pads/graphics on layers added after the original implementation (layer 3/4
   SILK/copper fills, mask text, global top-level pads, oval pads) are rendered
   where the source JSON defines them; any layer we have not seen yet is skipped.
+- Only the two outer copper layers are drawn. A multilayer board's inner layers
+  (EasyEDA layer ids 21–32: tracks, copper areas, plane zones) are not shown —
+  in Solid or X-ray — and their copper areas are left out rather than painted
+  onto a face. The stack size is still read from the file's layer table
+  (`copperLayers` in the parsed data; a 4-layer board reads 1, 2, 21, 22), which
+  is what the catalogue's `layers` stat uses.
 - Some LCSC codes only ship placeholder 3D exports on EasyEDA (≈1 m bounding
   boxes). The plausibility gate rejects them, so those parts render as
   procedural bodies with a category tint (caps tan, inductors grey, switches

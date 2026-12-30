@@ -9,7 +9,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import {
   strokeContours, nestRings, ensureCCW, ensureCW, circleRing, pointInRing, ringArea,
-} from './geom.js?v=40';
+} from './geom.js?v=41';
 
 const num = (s) => parseFloat(s) || 0;
 const U = 0.254;
@@ -534,7 +534,9 @@ export async function buildBoard(data, opts = {}) {
       for (const g of p.groups) {
         if (!inBoard(g)) { dropped++; continue; }
         g.net = p.net || '';
-        (p.layer === 1 ? poursTop : poursBottom).push(g);
+        // layer 1 = top face, 2 = bottom face (the parser keeps outer layers only)
+        if (p.layer === 1) poursTop.push(g);
+        else poursBottom.push(g);
       }
     }
     if (dropped) console.warn('[pour] dropped', dropped, 'group(s) outside board outline');

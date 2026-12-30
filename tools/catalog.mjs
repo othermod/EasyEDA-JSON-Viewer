@@ -71,6 +71,9 @@ for (const file of files) {
     const s = data.stats;
     const size = outlineSize(data);
     const hasBottom = data.copperBottom?.length > 0 || data.components?.some(c => c.side === 'bottom');
+    // the file's own layer stack when it states one (inner layers included);
+    // otherwise the old guess from what is on the bottom
+    const layers = data.copperLayers || (hasBottom ? 2 : 1);
     // distinct net names on copper strokes, fills, pours, pads and vias
     const nets = new Set();
     for (const key of ['copperTop', 'copperBottom', 'copperFillTop', 'copperFillBottom', 'pours', 'vias']) {
@@ -81,7 +84,7 @@ for (const file of files) {
     const stats = {
       ...(size ? { size: `${size.w.toFixed(1)} × ${size.h.toFixed(1)} mm` } : {}),
       parts: s.components, nets: nets.size, pads: s.pads, vias: s.vias, tracks: s.tracks,
-      layers: hasBottom ? 2 : 1, thickness: `${(data.thicknessMM || 1.6).toFixed(1)} mm`,
+      layers, thickness: `${(data.thicknessMM || 1.6).toFixed(1)} mm`,
     };
     for (const k of Object.keys(stats)) if (stats[k] == null) delete stats[k];
     entry.stats = stats;

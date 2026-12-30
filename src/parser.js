@@ -18,7 +18,7 @@
  *   LIB   ~ x ~ y ~ `attrs` ~ rot ~ ~ gId ~ ... #@$ item #@$ item ...
  */
 
-import { parsePathD, circleRing, cleanPts, nestRings, pointInRing } from './geom.js?v=40';
+import { parsePathD, circleRing, cleanPts, nestRings, pointInRing } from './geom.js?v=41';
 
 export const UNIT_MM = 0.254; // 1 EasyEDA unit = 10 mil = 0.254 mm
 
@@ -312,7 +312,9 @@ export function parsePCB(json, fileName) {
         const valid = rings.filter(r => r.pts.length >= 3);
         if (!valid.length) break;
         track(valid.flatMap(r => r.pts));
-        data.pours.push({ layer, net, groups: nestRings(valid) });
+        // only the two outer layers are board surfaces. Pours on inner layers
+        // (21…) sit inside the stack — not drawn, like inner-layer tracks.
+        if (layer === L.TOP || layer === L.BOTTOM) data.pours.push({ layer, net, groups: nestRings(valid) });
         break;
       }
       default:
@@ -457,6 +459,19 @@ export function parsePCB(json, fileName) {
     if (p.length >= 2) objVis[p[0]] = { on: p[1] === 'true', f3: p[2] === 'true' };
   }
   data.objVis = objVis;
+
+  // copper layer count, from the document's own layer table: both outer
+  // layers plus the inner layers (21…32) the stack enables. EasyEDA flags
+  // exactly the layers of the configured stack, so a 4-layer board reads
+  // 1, 2, 21, 22. null when the file has no layer table.
+  let innerLayers = 0, hasLayerTable = false;
+  for (const l of json.layers || []) {
+    hasLayerTable = true;
+    const p = String(l).split('~');
+    const id = num(p[0]);
+    if (id >= 21 && id <= 32 && p[3] === 'true') innerLayers++;
+  }
+  data.copperLayers = hasLayerTable ? 2 + innerLayers : null;
 
   data.stats = {
     components: data.components.length,

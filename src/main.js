@@ -9,9 +9,9 @@
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { parsePCB } from './parser.js?v=40';
-import { buildBoard, BOARD_THEMES, COPPER_FINISHES } from './build.js?v=40';
-import { loadCatalog, createGallery } from './gallery.js?v=40';
+import { parsePCB } from './parser.js?v=41';
+import { buildBoard, BOARD_THEMES, COPPER_FINISHES } from './build.js?v=41';
+import { loadCatalog, createGallery } from './gallery.js?v=41';
 
 /* ---------------- DOM ---------------- */
 const $ = (id) => document.getElementById(id);
@@ -510,10 +510,11 @@ async function buildCurrent() {
 
 async function loadJsonText(text, name, entry = null) {
   let json;
-  try { json = JSON.parse(text); } catch (e) { showError('Not valid JSON: ' + e.message); return; }
+  try { json = JSON.parse(text); } catch (e) { showError('Not valid JSON: ' + e.message); hideLoading(); backToGalleryIfEmpty(); return; }
   if (json.schematics || json.docType === '5' || json.docType === '1') {
     showError('That looks like a schematic file — this viewer renders PCB source files (PCB_*.json).');
     hideLoading();
+    backToGalleryIfEmpty();
     return;
   }
   const token = ++loadToken;
@@ -544,6 +545,7 @@ async function loadJsonText(text, name, entry = null) {
     window.__err = e.stack || String(e);
     hideLoading();
     showError('Build failed: ' + e.message);
+    backToGalleryIfEmpty();
   }
 }
 
@@ -565,6 +567,10 @@ async function loadUrl(url, entry = null) {
 async function loadLocalFile(file) {
   currentEntry = null;
   history.replaceState(null, '', location.pathname); // a local file has no shareable URL
+  // the gallery (landing page or board picker) covers the viewer while it is
+  // open — get out of its way for every route here: the toolbar's Open…, the
+  // gallery's own Open… button and drag & drop
+  hideGallery();
   await loadJsonText(await file.text(), file.name);
 }
 
@@ -583,6 +589,11 @@ function showGallery({ push = true } = {}) {
   gallery.show({ over: !!boardApi });
   if (push) setUrlBoard(null, 'push');
   document.title = catalog?.project?.name ? catalog.project.name + ' · PCB Viewer' : 'EasyEDA PCB Viewer';
+}
+
+/** After a failed file load: with no board left to show, the gallery is the page again. */
+function backToGalleryIfEmpty() {
+  if (catalog && !boardApi) showGallery({ push: false });
 }
 
 function hideGallery() {
@@ -1147,7 +1158,7 @@ function wireUI() {
     dragDepth = 0;
     elDrop.classList.remove('show');
     const f = e.dataTransfer.files[0];
-    if (f) { hideGallery(); await loadLocalFile(f); }
+    if (f) await loadLocalFile(f);
   });
 
   // keyboard
