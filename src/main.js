@@ -9,9 +9,9 @@
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { parsePCB } from './parser.js?v=53';
-import { buildBoard, BOARD_THEMES, COPPER_FINISHES } from './build.js?v=53';
-import { loadCatalog, createGallery } from './gallery.js?v=53';
+import { parsePCB } from './parser.js?v=54';
+import { buildBoard, BOARD_THEMES, COPPER_FINISHES } from './build.js?v=54';
+import { loadCatalog, createGallery } from './gallery.js?v=54';
 
 /* ---------------- DOM ---------------- */
 const $ = (id) => document.getElementById(id);
@@ -1285,7 +1285,11 @@ function syncXrayLegend() {
 async function rebuild() {
   if (!boardData) return;
   boardData.thicknessMM = opts.thickness;
-  await buildCurrent();
+  try {
+    await buildCurrent();
+  } finally {
+    hideLoading();
+  }
 }
 
 /* ---------------- render loop ---------------- */
