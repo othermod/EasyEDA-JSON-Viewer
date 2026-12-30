@@ -9,7 +9,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import {
   strokeContours, nestRings, ensureCCW, ensureCW, circleRing, pointInRing, ringArea,
-} from './geom.js?v=43';
+} from './geom.js?v=45';
 
 const num = (s) => parseFloat(s) || 0;
 const U = 0.254;
@@ -666,11 +666,6 @@ export async function buildBoard(data, opts = {}) {
       if (!mTrace && !mPour) return;
       const g = new THREE.Group();
       g.name = 'copperInner' + rec.layer;
-      // Every copper mesh shares one origin, so transparent passes blend in
-      // creation order — inner copper is created last and would blend over
-      // the top face. Drawing it first puts it under the copper of whichever
-      // face is in view, on both sides of the board.
-      g.renderOrder = -1;
       const kind = rec.name ? 'Inner · ' + rec.name : 'Inner layer ' + k;
       if (mTrace) { attachNets(mTrace, nets, kind); netTargets.push(mTrace); g.add(mTrace); }
       if (mPour) { attachNets(mPour, pourNets, kind); netTargets.push(mPour); g.add(mPour); }
@@ -1039,16 +1034,88 @@ export async function buildBoard(data, opts = {}) {
   }
   applyBoardPalette();
 
+  // ---- back-to-front order for the transparent (X-ray) pass ----------------
+  // Every board mesh sits at the same origin, so three's transparent sort
+  // cannot separate the layers and falls back to creation order — the far
+  // face (created later) would paint over the near face as soon as opacity
+  // drops.  Each face is therefore ordered by distance from the board
+  // surface (pours, copper, resist, holes, pads, vias, silk, labels) and the
+  // whole stack is drawn far face → inner layers → substrate → near face.
+  // The order flips when the camera crosses to the other side of the board.
+  let xraySideTop = true;
+  const _camLocal = new THREE.Vector3();
+  let xrayOrdered = false;
+  const setRO = (o, v) => {
+    if (o.userData._ro === undefined) o.userData._ro = o.renderOrder;
+    o.renderOrder = v;
+  };
+  const XRAY_TIER = {
+    poursTop: ['top', 0], copperTop: ['top', 1], 'copperTop:text': ['top', 1.5], resistTop: ['top', 2],
+    voidsTop: ['top', 2.5], maskOpenTop: ['top', 3], padsTop: ['top', 4], barrels: ['near', 4.5],
+    viaRings: ['near', 5], viaResistTop: ['top', 6], silkTopStrokes: ['top', 7], silkTopFills: ['top', 7.2],
+    'silkTop:text': ['top', 9],
+    poursBottom: ['bottom', 0], copperBottom: ['bottom', 1], 'copperBottom:text': ['bottom', 1.5],
+    resistBottom: ['bottom', 2], voidsBottom: ['bottom', 2.5], maskOpenBottom: ['bottom', 3],
+    padsBottom: ['bottom', 4], viaResistBottom: ['bottom', 6], silkBottomStrokes: ['bottom', 7],
+    silkBottomFills: ['bottom', 7.2], 'silkBottom:text': ['bottom', 9],
+  };
+  const xrayOrderGroups = [layers.board, layers.copperTop, layers.copperBottom, layers.pads,
+    layers.silkTop, layers.silkBottom, layers.labels];
+  function applyXrayOrder() {
+    const top = xraySideTop;
+    // far face first (deepest feature at its far end), then the substrate,
+    // then the near face from the substrate outwards
+    for (const g of xrayOrderGroups) g.traverse(o => {
+      if (!o.isMesh) return;
+      if (g === layers.board) { setRO(o, 30); return; }
+      let e = XRAY_TIER[o.name];
+      if (!e && o.name === 'labels:text') e = [o.position.z > -T / 2 ? 'top' : 'bottom', 10];
+      if (!e) return;
+      let side = e[0];
+      if (side === 'near') side = top ? 'top' : 'bottom';
+      const near = side === (top ? 'top' : 'bottom');
+      setRO(o, near ? 40 + e[1] : 10 - e[1]);
+    });
+    const maxK = (data.innerCopper || []).reduce((m, r) => Math.max(m, r.layer - 20), 1);
+    for (const grp of layers.copperInner.children) {
+      const k = parseInt(grp.name.replace('copperInner', ''), 10) - 20;
+      // deepest inner layer first when looking from the top, topmost first from below
+      const idx = top ? (maxK - k) : (k - 1);
+      grp.traverse(o => { if (o.isMesh) setRO(o, 15 + Math.min(idx, 28) * 0.5); });
+    }
+    xrayOrdered = true;
+  }
+  function restoreXrayOrder() {
+    if (!xrayOrdered) return;
+    for (const g of xrayOrderGroups) g.traverse(o => { if (o.isMesh && o.userData._ro !== undefined) o.renderOrder = o.userData._ro; });
+    layers.copperInner.traverse(o => { if (o.isMesh && o.userData._ro !== undefined) o.renderOrder = o.userData._ro; });
+    xrayOrdered = false;
+  }
+  /** Called from the render loop: re-sorts the transparent pass when the
+   *  camera moves from one side of the board to the other. */
+  function syncXraySide(cam) {
+    if (!cam) return;
+    _camLocal.copy(cam.position);
+    center.worldToLocal(_camLocal);
+    const top = _camLocal.z > -T / 2;
+    if (top === xraySideTop) return;
+    xraySideTop = top;
+    if (xrayT > 0) applyXrayOrder();
+  }
+
   function applyXrayLevel() {
     const t = xrayT;
     for (const e of xrayPlan) {
       const op = t <= 0 ? e.base.opacity : e.base.opacity + (e.opacity - e.base.opacity) * t;
-      const tr = e.base.transparent || op < 0.999;
+      // any level of transparency must go through the transparent pass, or
+      // the opacity is ignored and the material is drawn opaque underneath it
+      const tr = t > 0 || e.base.transparent;
       if (e.m.transparent !== tr) { e.m.transparent = tr; e.m.needsUpdate = true; }
       e.m.opacity = op;
       e.m.depthWrite = t > 0 ? false : e.base.depthWrite;
     }
     for (const it of innerMats) it.m.opacity = it.baseOpacity * t;
+    if (t > 0) applyXrayOrder(); else restoreXrayOrder();
     applyBoardPalette();
     gCopperInner.visible = copperRevealed && t > 0;
   }
@@ -1830,7 +1897,7 @@ export async function buildBoard(data, opts = {}) {
     const mesh = new THREE.Mesh(geo, matNetHi);
     mesh.name = 'netHighlight';
     mesh.frustumCulled = false;
-    mesh.renderOrder = 6;
+    mesh.renderOrder = 60; // above every X-ray layer
     gNetHi.add(mesh);
     netHiMesh = mesh;
     return total;
@@ -1864,6 +1931,7 @@ export async function buildBoard(data, opts = {}) {
     setXray,
     isXray: () => xrayT > 0,
     getXray: () => xrayT,
+    syncXraySide,
     /** show/hide the copper stack (traces, fills, pours and their resist coat) */
     setReveal(reveal) {
       copperRevealed = reveal;

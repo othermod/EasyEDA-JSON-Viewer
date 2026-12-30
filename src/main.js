@@ -9,9 +9,9 @@
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { parsePCB } from './parser.js?v=43';
-import { buildBoard, BOARD_THEMES, COPPER_FINISHES } from './build.js?v=43';
-import { loadCatalog, createGallery } from './gallery.js?v=43';
+import { parsePCB } from './parser.js?v=45';
+import { buildBoard, BOARD_THEMES, COPPER_FINISHES } from './build.js?v=45';
+import { loadCatalog, createGallery } from './gallery.js?v=45';
 
 /* ---------------- DOM ---------------- */
 const $ = (id) => document.getElementById(id);
@@ -1295,6 +1295,7 @@ function animate(now) {
   }
   controls.update();
   updateLighting();
+  boardApi?.syncXraySide?.(camera);
   renderer.render(scene, camera);
   if (hoverDirty && now - lastHoverAt > 45) { lastHoverAt = now; updateHover(); }
 }
