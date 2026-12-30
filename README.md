@@ -33,7 +33,7 @@ boards/PCB_1.6_<date>.json     EasyEDA PCB exports (one file per board)
 boards.json                    the catalogue the landing page is built from
 thumbs/<id>-iso.webp           card images: 3D view, and top view on hover
 thumbs/<id>-top.webp
-models3d/manifest.json         LCSC code → part model (models3d/*.glb)
+models3d/manifest.json         model UUID → part model (models3d/*.glb)
 ```
 
 1. **Add boards** — drop the exports into `boards/`, then
@@ -61,10 +61,11 @@ models3d/manifest.json         LCSC code → part model (models3d/*.glb)
    files), then rerun `node tools/catalog.mjs`. Re-run after changing the 3D
    look or a board.
 
-3. **Part models** (optional — parts without a model get procedural bodies):
+3. **Part models** (optional — parts without a model show only their pads
+   and silkscreen; there are no placeholder bodies):
 
    ```bash
-   node tools/fetch_models.mjs boards/<board>.json   # download from EasyEDA
+   node tools/fetch_models.mjs boards/*.json         # download from EasyEDA
    node tools/optimize_models.mjs                    # ~10× smaller, meshopt-compressed
    ```
 
@@ -202,16 +203,18 @@ Everything in the EasyEDA source JSON, in real millimetre scale:
 - inner copper layers on multilayer boards (EasyEDA layer ids 21–32): tracks,
   solid regions, copper areas and plane zones with their clearance cut-outs,
   kept per layer and shown in X-ray mode (see Controls)
-- component 3D models: real STEP→GLB models fetched from LCSC/EasyEDA (see below),
-  with procedural extruded bodies as fallback. A GLB is only attached when the
-  footprint itself references a 3D model (layer-19 SVGNODE); otherwise the
-  footprint body is used.
+- component 3D models: the real EasyEDA part models, keyed by the model UUID
+  embedded in each footprint (layer-19 SVGNODE), with their original plastic
+  / metal colours (see below). Parts without a model draw no body at all —
+  just their pads and silkscreen (no placeholder blocks).
 - 3D models are placed automatically and generically — no component/LCSC-specific
   rotation table. Each model is projected to its 2D silhouette and matched in a
   full 360° search (with bottom-side X mirroring) against the projected model
   outline EasyEDA stores on layer 19, anchored on the model's XY bounding-box
-  centre. If an outline is missing or stale, the model silhouette is matched
-  against the footprint's pad polygons instead. For symmetric silhouettes the
+  centre. If an outline is missing or stale (or the footprint has no stored 3D
+  model at all), the model silhouette is matched against the footprint's pad
+  polygons; if that fit is weak, the footprint's own rotation is kept. For
+  symmetric silhouettes the
   orientation is resolved against the footprint's pin-1 pad using compact
   pin-1 marks on the model (coloured dots/chamfers) when present, with EasyEDA's
   stored 3D rotation as a final tie-break. The vertical seat is taken from the
@@ -227,36 +230,42 @@ correctly.
 
 ## 3D models (`models3d/`)
 
-Real models live in `models3d/*.glb` with a `manifest.json` describing each part.
-They were converted from EasyEDA's STEP library. **The same recipe works for any
-LCSC part** — no auth, no scraping:
+Real models live in `models3d/*.glb` with a `manifest.json` describing each one.
+Every component in an EasyEDA board file embeds the exact 3D model the editor
+displays: the layer-19 `SVGNODE`'s `attrs.uuid` (parsed as
+`comp.modelMeta.uuid`). EasyEDA serves that model as a coloured OBJ in
+millimetres from
 
-1. `GET https://easyeda.com/api/products/{LCSC_CODE}/components`
-   → in `result.packageDetail.dataStr.shape[]` find the `SVGNODE` entry whose
-   attrs contain `c_etype: "outline3D"`; note its `uuid`, `z`, `c_rotation`.
-2. `GET https://modules.easyeda.com/qAxj6KHrDKw4blvCG8QJPs7Y/{model_uuid}`
-   → raw STEP file (ISO-10303-21, millimetres).
-   (`https://modules.easyeda.com/3dmodel/{model_uuid}` gives a coloured OBJ instead.)
-3. Tessellate STEP → GLB (e.g. OpenCASCADE `BRepMesh_IncrementalMesh` at ~0.05 mm
-   deflection, then trimesh export). Keep units in **millimetres, Z-up** — the
-   viewer's scene space is millimetres Z-up, so no scaling or axis remap needed.
+    GET https://modules.easyeda.com/3dmodel/{model_uuid}
 
-`tools/fetch_models.mjs` automates the recipe for every LCSC code on a board:
-`node tools/fetch_models.mjs <board.json>` fetches what is missing, `--force`
-rebuilds everything, `--repair` rebuilds from each manifest entry's stored
-`source_url` when the products API rate-limits. OBJ material colours
-(`newmtl`/`Kd` blocks) are carried into the GLB as `COLOR_0`, so parts keep
-their real plastic/metal colours instead of being repainted.
+with its MTL (`newmtl`/`Kd`) inlined. No LCSC product lookup is needed, so the
+batch fetch is not rate-limited and the model matches what EasyEDA shows.
+Models are keyed in the manifest by that model UUID — the same LCSC code can
+use different footprint models on one board (a 0402 resistor in the H0.4 or
+H0.5 variant), so LCSC codes are not used as model keys. An LCSC-keyed entry
+is still honoured as a fallback for footprints saved without a 3D model.
 
-`tools/optimize_models.mjs` (needs `npm install` for gltfpack) re-encodes every
-GLB with meshopt compression and quantized attributes — about 10× smaller,
-decoded in the browser by the vendored `meshopt_decoder`; nothing is simplified.
-Each entry's `rev` in a deployed manifest is the file's content hash, so a part
-stays cached until it changes.
+`tools/fetch_models.mjs` automates the fetch:
+
+```bash
+node tools/fetch_models.mjs boards/*.json   # missing/outdated models; --force rebuilds all
+node tools/optimize_models.mjs              # meshopt-compress, ~10× smaller
+```
+
+The OBJ is tessellated to flat-shaded triangles (millimetres, Z-up) and its
+per-material `Kd` colours are carried into the GLB as linear `COLOR_0`, so parts
+keep their real plastic/metal colours. Old entries (or entries built by an
+earlier LCSC-API pass, which could return a different model than the board uses)
+are rebuilt automatically (`fetched: 2`). `tools/optimize_models.mjs` (needs
+`npm install` for gltfpack) re-encodes every GLB with meshopt compression and
+quantized attributes, decoded in the browser by the vendored `meshopt_decoder`;
+nothing is simplified. Each entry's `rev` in a deployed manifest is the file's
+content hash, so a part stays cached until it changes.
 
 To add a part by hand: drop its `.glb` into `models3d/`, add a `manifest.json`
-entry (`file`, `status: "ok"`, `scale: 1`), reload. Parts without an entry render
-as procedural bodies.
+entry keyed by the model UUID (or by LCSC code for a footprint without one:
+`file`, `status: "ok"`, `scale: 1`), reload. Parts without a model draw no
+body — only their pads and silkscreen.
 
 ## Known quirks
 
@@ -276,10 +285,9 @@ as procedural bodies.
   rather than hide it. The stack size comes from the file's layer table
   (`copperLayers` in the parsed data; a 4-layer board reads 1, 2, 21, 22), which
   is also what the catalogue's `layers` stat uses.
-- Some LCSC codes only ship placeholder 3D exports on EasyEDA (≈1 m bounding
-  boxes). The plausibility gate rejects them, so those parts render as
-  procedural bodies with a category tint (caps tan, inductors grey, switches
-  black) rather than as giant grey blocks.
+- EasyEDA OBJ coordinates are millimetres; the fetcher rejects implausibly
+  sized exports instead of guessing a unit scale. If a part has no 3D model (or
+  its fetch failed), it is left without a body — pads and silkscreen only.
 
 ## Layout
 

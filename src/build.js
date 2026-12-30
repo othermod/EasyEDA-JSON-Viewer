@@ -9,7 +9,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import {
   strokeContours, nestRings, ensureCCW, ensureCW, circleRing, pointInRing, ringArea,
-} from './geom.js?v=47';
+} from './geom.js?v=49';
 
 const num = (s) => parseFloat(s) || 0;
 const U = 0.254;
@@ -201,20 +201,6 @@ export const COPPER_FINISHES = {
 // footprint's projected model outline (layer-19 SVGNODE) and pad geometry
 // that EasyEDA stores in the same JSON.  No component/LCSC-specific rotation
 // tables are used.
-
-// category tint for procedural fallback bodies (codes with no real 3D model);
-// keeps unmodelled passives from reading as one uniform dark block
-const BODY_TINT = { C: 0xb98d59, L: 0x8f8f94, SW: 0x1d1f23 };
-
-// per-LCSC tint applied to 3D models that carry no material of their own
-const MODEL_TINT = {
-  C266620: 0x202226,  // TF socket — black
-  C597931: 0x2b2e34,  // FPC connector — dark grey
-  C431541: 0x26292e,  // switch — black
-  C2974713: 0x1d1f23, // pin header — black plastic
-  C15849: 0xb98d59,   // 0603 cap — tan body
-  C59461: 0xb98d59,
-};
 
 /* ---------------- geometry soup helpers ---------------- */
 
@@ -441,7 +427,6 @@ export async function buildBoard(data, opts = {}) {
   const matCopperTextBottom = matCopperText.clone();
   const copperTextBottomMats = [matCopperTextBottom];
   const matHole = new THREE.MeshStandardMaterial({ color: 0x0a0b0d, roughness: 1, side: THREE.DoubleSide, envMapIntensity: 0.2 });
-  const matBody = new THREE.MeshStandardMaterial({ color: 0x24262b, roughness: 0.55, metalness: 0.05, envMapIntensity: 0.35 });
   const matNetHi = new THREE.MeshBasicMaterial({
     color: 0x2fd8ff, toneMapped: false, side: THREE.DoubleSide,
     transparent: true, opacity: 0.92, depthWrite: false,
@@ -1191,8 +1176,6 @@ export async function buildBoard(data, opts = {}) {
     applyXrayLevel();
   }
 
-  /* ---- procedural bodies (fallback where no 3D model) ---- */
-  const HEIGHT_FALLBACK = { C: 0.9, R: 0.7, L: 1.2, CONN: 2.2, HDR: 2.6, SW: 4.2, TF: 2.0, USB: 2.0 };
   function footprintBBox(comp) {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const r of (comp.bodyRings || [])) {
@@ -1204,37 +1187,13 @@ export async function buildBoard(data, opts = {}) {
     return x0 === Infinity ? null : { x0, y0, x1, y1 };
   }
 
-  function bodyHeight(comp) {
-    const m = /H(\d+(?:\.\d+)?)/.exec(comp.model3dName || '');
-    if (m) return num(m[1]);
-    const prefix = (comp.name || '').split(/[-_]/)[0].toUpperCase();
-    return HEIGHT_FALLBACK[prefix] ?? 1.6;
-  }
-
+  /* One group per component; no procedural stand-in bodies — a part without
+   * a 3D model simply shows its pads and silkscreen. */
   const compGroups = [];
   for (const comp of data.components) {
     const cg = new THREE.Group();
     cg.name = 'comp:' + (comp.ref || comp.name);
     cg.userData.comp = comp;
-    const rings = nestRings(comp.bodyRings);
-    if (rings.length) {
-      const h = bodyHeight(comp);
-      const shapesB = rings.map(o => {
-        const s = new THREE.Shape(ensureCCW(o.outer.pts).map(p => new THREE.Vector2(p.x, p.y)));
-        for (const hl of o.holes) s.holes.push(new THREE.Path(ensureCW(hl.pts).map(p => new THREE.Vector2(p.x, p.y))));
-        return s;
-      });
-      const geo = new THREE.ExtrudeGeometry(shapesB, { depth: h, bevelEnabled: false });
-      // bottom-side parts hang from the board's bottom face
-      if (comp.side === 'bottom') geo.translate(0, 0, -T - h);
-      const mesh = new THREE.Mesh(geo, matBody.clone());
-      const bt = BODY_TINT[(comp.name || '').split(/[-_]/)[0].toUpperCase()];
-      if (bt != null) mesh.material.color.setHex(bt);
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      cg.add(mesh);
-      comp._bodyMesh = mesh;
-    }
     gBodies.add(cg);
     compGroups.push(cg);
     comp._group = cg;
@@ -1251,6 +1210,16 @@ export async function buildBoard(data, opts = {}) {
   modelRev = typeof manifest._rev === 'string' ? manifest._rev : '';
   const modelStatus = {};
 
+  /* Models are keyed by the footprint's EasyEDA model UUID (the exact model
+   * EasyEDA displays); an LCSC-keyed manifest entry is only a fallback for
+   * footprints saved without a 3D model. */
+  const modelEntry = (comp) => {
+    const uuid = comp.modelMeta && comp.modelMeta.uuid;
+    if (uuid && manifest[uuid] && typeof manifest[uuid] === 'object') return manifest[uuid];
+    if (comp.lcsc && manifest[comp.lcsc] && typeof manifest[comp.lcsc] === 'object') return manifest[comp.lcsc];
+    return null;
+  };
+
   /* Start every model this board needs before the placement loop: the loop
    * still awaits them in component order (so the placement results are
    * identical), but the downloads overlap instead of running one at a time. */
@@ -1258,8 +1227,8 @@ export async function buildBoard(data, opts = {}) {
   const seenFiles = new Set();
   let toPlace = 0;
   for (const comp of data.components) {
-    const entry = comp.lcsc ? manifest[comp.lcsc] : null;
-    if (!entry || !entry.file || entry.status !== 'ok' || !comp.modelMeta) continue;
+    const entry = modelEntry(comp);
+    if (!entry || !entry.file || entry.status !== 'ok') continue;
     toPlace++;
     if (!seenFiles.has(entry.file)) { seenFiles.add(entry.file); wanted.push(entry); }
   }
@@ -1688,9 +1657,9 @@ export async function buildBoard(data, opts = {}) {
 
   let placed = 0;
   for (const comp of data.components) {
-    const entry = comp.lcsc ? manifest[comp.lcsc] : null;
-    if (!entry || !entry.file || entry.status !== 'ok' || !comp.modelMeta) {
-      modelStatus[comp.ref || comp.name] = 'procedural'; continue;
+    const entry = modelEntry(comp);
+    if (!entry || !entry.file || entry.status !== 'ok') {
+      modelStatus[comp.ref || comp.name] = 'none'; continue;
     }
     try {
       onProgress?.({ label: 'Placing 3D models…', unit: 'count', loaded: placed, total: toPlace });
@@ -1703,7 +1672,7 @@ export async function buildBoard(data, opts = {}) {
         const [mx, my] = String(meta.c_origin).split(',').map(Number);
         if (!isNaN(mx)) { ox = mx * U; oy = -my * U; }
       }
-      let crotDeg = 0;
+      let crotDeg = comp.rot || 0;
       if (meta.c_rotation) {
         const rr = String(meta.c_rotation).split(',').map(Number);
         crotDeg = rr[2] || 0;
@@ -1753,7 +1722,7 @@ export async function buildBoard(data, opts = {}) {
               return inter / padMask.area;
             }, 0.02);
           }
-          if (padRes) {
+          if (padRes && padRes.best >= 0.6) {
             const pick = chooseOrientation(padRes, comp, O, reg, crotDeg);
             yawDegFinal = pick.yaw;
             regMethod = 'pads+' + pick.method;
@@ -1766,7 +1735,13 @@ export async function buildBoard(data, opts = {}) {
             regScore = outlineRes.best;
             tied = outlineRes.candidates.length;
           } else {
+            // No stored 3D outline to register against (footprint without a
+            // 3D model) and the silhouette/pad fit is weak (connectors with
+            // levers, switches...): keep the footprint's own rotation.
             yawDegFinal = crotDeg;
+            regMethod = 'footprint-rot';
+            regScore = 0;
+            tied = padRes ? padRes.candidates.length : 0;
           }
         }
       } else {
@@ -1813,7 +1788,6 @@ export async function buildBoard(data, opts = {}) {
         protrusion: det ? det.protrusion : 0,
         source: entry.seat_z != null ? 'manifest' : det ? 'auto' : 'bbox',
       };
-      const tint = MODEL_TINT[comp.lcsc];
       model.traverse(o => {
         if (!o.isMesh) return;
         o.castShadow = true;
@@ -1821,28 +1795,15 @@ export async function buildBoard(data, opts = {}) {
           const mats = Array.isArray(o.material) ? o.material : [o.material];
           mats.forEach(m => { if (m) m.side = THREE.DoubleSide; });
         }
-        const mats = Array.isArray(o.material) ? o.material : [o.material];
-        const plain = mats.every(m => m && !m.map && !m.vertexColors && m.color &&
-          Math.abs(m.color.r - m.color.g) < 0.03 && Math.abs(m.color.g - m.color.b) < 0.03 && m.color.r > 0.5);
-        if (plain && tint != null) {
-          o.material = new THREE.MeshStandardMaterial({ color: tint, roughness: 0.5, metalness: 0.1 });
-        }
       });
       // shape-space bbox (model has no parent transform yet) for validation
       comp._shapeBB = new THREE.Box3().setFromObject(model);
       comp._group.add(model);
-      // the procedural fallback body would envelop the real model (CONN
-      // fallbacks are taller than low-profile connectors) — drop it
-      if (comp._bodyMesh) {
-        comp._group.remove(comp._bodyMesh);
-        comp._bodyMesh.geometry.dispose();
-        comp._bodyMesh = null;
-      }
       modelStatus[comp.ref || comp.name] = 'model';
       placed++;
     } catch (e) {
       console.warn('model load failed for', comp.lcsc, e);
-      modelStatus[comp.ref || comp.name] = 'procedural';
+      modelStatus[comp.ref || comp.name] = 'none';
     }
   }
 
@@ -1885,8 +1846,10 @@ export async function buildBoard(data, opts = {}) {
       }
       // leaded packages extend past the body ring, so allow a few mm of size
       // delta; don't flag an already-confidence-checked automatic placement
-      const confidentOrient = comp._reg && comp._reg.score >= 0.85 &&
-        comp._reg.method !== 'fallback';
+      // or a footprint-rotation placement (no outline to compare against)
+      const confidentOrient = comp._reg && (
+        comp._reg.method === 'footprint-rot' ||
+        (comp._reg.score >= 0.85 && comp._reg.method !== 'fallback'));
       if (!confidentOrient && (rec.dCenter > 0.75 || rec.dSize > 3.0)) {
         rec.warn = (rec.warn ? rec.warn + '; ' : '') +
           `in-plane mismatch dCenter=${rec.dCenter}mm dSize=${rec.dSize}mm`;
@@ -1976,7 +1939,7 @@ export async function buildBoard(data, opts = {}) {
     bounds: { w: bb.w, h: bb.h, cx: bb.cx, cy: bb.cy, thickness: T },
     mats: {
       matBoardTop, matBoardEdge, matCopper, matCopperBottom, matCopperPour,
-      matCopperPourBottom, matResist, matPad, matPadBottom, matSilk, matHole, matBody,
+      matCopperPourBottom, matResist, matPad, matPadBottom, matSilk, matHole,
     },
     setTheme(name) {
       if (!BOARD_THEMES[name]) return;

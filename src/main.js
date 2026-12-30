@@ -9,9 +9,9 @@
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { parsePCB } from './parser.js?v=47';
-import { buildBoard, BOARD_THEMES, COPPER_FINISHES } from './build.js?v=47';
-import { loadCatalog, createGallery } from './gallery.js?v=47';
+import { parsePCB } from './parser.js?v=49';
+import { buildBoard, BOARD_THEMES, COPPER_FINISHES } from './build.js?v=49';
+import { loadCatalog, createGallery } from './gallery.js?v=49';
 
 /* ---------------- DOM ---------------- */
 const $ = (id) => document.getElementById(id);
@@ -869,7 +869,7 @@ function showCard(comp) {
     ? `LCSC <a href="https://www.lcsc.com/product-detail/_${lcsc}.html" target="_blank" rel="noreferrer">${lcsc}</a>`
     : '';
   $('card-mpn').textContent = comp.mpn || '';
-  $('card-model').textContent = boardApi?.modelStatus[comp.ref || comp.name] === 'model' ? '3D model ✓' : 'procedural body';
+  $('card-model').textContent = boardApi?.modelStatus[comp.ref || comp.name] === 'model' ? '3D model ✓' : 'no 3D model';
   $('card-pads').textContent = comp.pads.length + ' pads';
   const focusBtn = $('card-focus');
   focusBtn.onclick = () => focusComp(comp);

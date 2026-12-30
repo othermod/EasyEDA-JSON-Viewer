@@ -1,12 +1,28 @@
-/* fetch_models.mjs — batch-fetch 3D models for a board's LCSC parts.
+/* fetch_models.mjs — batch-fetch 3D models for the parts on EasyEDA boards.
  *
- * Recipe (documented in README):
- *   1. GET https://easyeda.com/api/products/{LCSC}/components  → model uuid
- *   2. GET https://modules.easyeda.com/3dmodel/{uuid}          → coloured OBJ
- *   3. tessellate OBJ → GLB (flat-shaded, mm, Z-up) + manifest entry
+ * Every component on an EasyEDA board carries the exact 3D model the editor
+ * displays: the layer-19 SVGNODE's `attrs.uuid` (comp.modelMeta.uuid).  EasyEDA
+ * serves that model as a coloured mm OBJ from
+ *   GET https://modules.easyeda.com/3dmodel/{uuid}
+ * with its MTL (newmtl/Kd) inlined.  Taking the UUID straight from the board
+ * means the model is exactly what EasyEDA shows, needs no LCSC product lookup,
+ * and is not subject to that API's rate limits.  The same LCSC code can use
+ * different footprint models on one board (a 0402 resistor placed with the
+ * H0.4 or H0.5 variant, for instance), so models are keyed in the manifest by
+ * model UUID, never by LCSC code.
  *
- * Usage: node tools/fetch_models.mjs boards/<board>.json [--only=REF,REF]
- * Parts already in models3d/manifest.json are skipped unless forced.
+ * Parts whose footprint has no 3D model (no SVGNODE uuid) fall back to the
+ * LCSC product API to find a model UUID; if that lookup fails the part is
+ * simply left without a model.  Such a model is still stored under its UUID
+ * and the viewer also accepts an LCSC-keyed manifest entry as a fallback.
+ *
+ * Models are built by tessellating the OBJ to flat-shaded triangles (mm,
+ * Z-up) with the per-material Kd colour carried as linear COLOR_0, then the
+ * manifest entry is marked `fetched: 2` — older entries are rebuilt
+ * automatically.  Run tools/optimize_models.mjs afterwards to meshopt-compress
+ * the new GLBs.
+ *
+ * Usage: node tools/fetch_models.mjs boards/*.json [--only=REF,REF] [--force]
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -15,35 +31,121 @@ import { parsePCB } from '../src/parser.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const MODELS = path.join(ROOT, 'models3d');
-const boardPath = process.argv[2];
-if (!boardPath) { console.error('usage: node tools/fetch_models.mjs <board.json>'); process.exit(1); }
-const only = (process.argv.find(a => a.startsWith('--only=')) || '').slice(7).split(',').filter(Boolean);
+const args = process.argv.slice(2);
+const boardPaths = args.filter(a => !a.startsWith('--'));
+if (!boardPaths.length) {
+  console.error('usage: node tools/fetch_models.mjs <board.json> [<board.json> …] [--only=REF,REF] [--force]');
+  process.exit(1);
+}
+const only = new Set((args.find(a => a.startsWith('--only=')) || '').slice(7).split(',').filter(Boolean));
+const force = args.includes('--force');
 
-const json = JSON.parse(fs.readFileSync(boardPath, 'utf8'));
-const data = parsePCB(json, path.basename(boardPath));
 const manifestPath = path.join(MODELS, 'manifest.json');
-const manifest = fs.existsSync(manifestPath) ? JSON.parse(fs.readFileSync(manifestPath, 'utf8')) : {};
+let manifest = fs.existsSync(manifestPath) ? JSON.parse(fs.readFileSync(manifestPath, 'utf8')) : {};
 /* _rev versions the GLB URLs in the browser (see src/build.js): bump it on
  * every manifest change so a replaced model is never served from cache. */
 function saveManifest() {
   manifest._rev = new Date().toISOString();
   fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 1) + '\n');
 }
+const uuidOfUrl = (url) => ((String(url || '').match(/[0-9a-f]{32}/) || [])[0] || '');
+const UUID_RE = /^[0-9a-f]{32}$/;
 
-const codes = [...new Set(data.components.map(c => c.lcsc).filter(Boolean))];
-const force = process.argv.includes('--force');
-// --repair: the products API rate-limits this IP, but the model OBJ endpoint
-// is open and failed entries kept their source_url — rebuild from that alone
-const repair = process.argv.includes('--repair');
-let todo;
-if (repair) todo = Object.keys(manifest).filter(c => manifest[c].status !== 'ok' && manifest[c].source_url);
-else if (force) todo = codes;
-else todo = codes.filter(c => !manifest[c] || manifest[c].status === 'failed');
-if (only.length) {
-  const refs = new Set(only);
-  todo = todo.filter(c => refs.has(c) || refs.has((data.components.find(x => x.lcsc === c) || {}).ref));
+/* ---- collect components from all boards, grouped by model UUID ---- */
+const boardComps = [];
+for (const boardPath of boardPaths) {
+  const json = JSON.parse(fs.readFileSync(boardPath, 'utf8'));
+  const data = parsePCB(json, path.basename(boardPath));
+  boardComps.push(...data.components);
 }
-console.log(`board has ${codes.length} LCSC codes; ${todo.length} need models`);
+const selected = boardComps.filter(comp => !only.size || only.has(comp.ref) || only.has(comp.lcsc));
+const noMetaLcscs = new Set(boardComps.filter(c => !(c.modelMeta && c.modelMeta.uuid) && c.lcsc).map(c => c.lcsc));
+
+/* Migrate any older LCSC-keyed manifest entries to UUID keys, except a
+ * deliberate LCSC fallback for footprints stored without a 3D model. */
+{
+  const old = manifest;
+  const fresh = { _rev: old._rev || '' };
+  for (const [k, v] of Object.entries(old)) {
+    if (k === '_rev' || !v || typeof v !== 'object') continue;
+    const u = uuidOfUrl(v.source_url);
+    if (UUID_RE.test(k)) fresh[k] = v;
+    else if (u && !(noMetaLcscs.has(k) && v.status === 'ok')) fresh[u] = fresh[u] || Object.assign({ lcsc: k }, v);
+    else fresh[k] = v;
+  }
+  manifest = fresh;
+}
+const oldReferenced = new Set(Object.entries(manifest)
+  .filter(([k, v]) => k !== '_rev' && v && typeof v === 'object' && v.file)
+  .map(([, v]) => v.file));
+
+const groups = new Map(); // uuid → { uuid, lcscs:Set, title, comps:[] }
+const noModelRefs = [];
+for (const comp of selected) {
+  const uuid = comp.modelMeta && comp.modelMeta.uuid;
+  if (uuid) {
+    if (!groups.has(uuid)) groups.set(uuid, { uuid, lcscs: new Set(), title: comp.model3dName || comp.name || '', comps: [] });
+    const g = groups.get(uuid);
+    if (comp.lcsc) g.lcscs.add(comp.lcsc);
+    g.comps.push(comp);
+    if (!g.title && comp.model3dName) g.title = comp.model3dName;
+    continue;
+  }
+  // No model in the footprint: a good LCSC-keyed fallback entry already in
+  // the manifest is enough; otherwise ask the LCSC product API for a model.
+  const lcsc = comp.lcsc;
+  if (!lcsc) { noModelRefs.push(`${comp.ref || comp.name} (no LCSC code)`); continue; }
+  const prev = manifest[lcsc];
+  if (prev && prev.status === 'ok' && prev.source_url && prev.file && fs.existsSync(path.join(MODELS, prev.file))) continue;
+  let r = null;
+  try {
+    r = await fetch(`https://easyeda.com/api/products/${lcsc}/components`);
+    if (r.status === 403 || r.status === 429) {
+      await new Promise(res => setTimeout(res, 3000));
+      r = await fetch(`https://easyeda.com/api/products/${lcsc}/components`);
+    }
+    if (r.ok) {
+      const j = await r.json();
+      // the components doc lists component/owner/symbol/footprint/… uuids;
+      // the 3D model uuid is the last one (verified against known entries)
+      const uuids = [...new Set(JSON.stringify(j).match(/[0-9a-f]{32}/g) || [])];
+      const u2 = uuids[uuids.length - 1] || '';
+      if (u2) {
+        if (!groups.has(u2)) groups.set(u2, { uuid: u2, lcscs: new Set(), title: comp.model3dName || comp.name || '', comps: [] });
+        const g = groups.get(u2);
+        g.lcscs.add(lcsc);
+        g.comps.push(comp);
+        continue;
+      }
+    }
+  } catch { /* fall through */ }
+  noModelRefs.push(`${comp.ref || comp.name} (${lcsc}${r ? ', api ' + r.status : ''})`);
+}
+if (noModelRefs.length) console.log('components without a usable model:', noModelRefs.join(', '));
+
+/* ---- pick one file per UUID (prefer a file an existing entry already uses) ---- */
+const uuidGroups = [...groups.values()];
+const fileFor = new Map();
+const claimedFiles = new Set();
+for (const g of uuidGroups) {
+  const e = manifest[g.uuid];
+  if (e && e.file && !claimedFiles.has(e.file)) {
+    fileFor.set(g.uuid, e.file);
+    claimedFiles.add(e.file);
+  }
+}
+for (const g of uuidGroups) {
+  if (fileFor.has(g.uuid)) continue;
+  const codes = [...g.lcscs].sort();
+  let file = null;
+  for (const lcsc of codes) {
+    const f = lcsc + '.glb';
+    if (!claimedFiles.has(f)) { file = f; break; }
+  }
+  if (!file) file = 'u-' + g.uuid + '.glb';
+  fileFor.set(g.uuid, file);
+  claimedFiles.add(file);
+}
 
 /* ---- minimal GLB writer: flat-shaded triangles, mm, Z-up ---- */
 function writeGLB(file, positions, normals, colors) {
@@ -88,14 +190,17 @@ function max3(p) { const m = [-Infinity, -Infinity, -Infinity]; for (let i = 0; 
 
 /* ---- OBJ parse → flat-shaded triangles ----
  * EasyEDA OBJs embed their MTL inline (newmtl/Kd blocks + usemtl before face
- * groups). The per-material Kd is the part's real colour (black IC bodies,
- * white shells, tan caps…) — carry it through as COLOR_0 instead of painting
- * everything one grey. glTF COLOR_0 is linear, MTL Kd is sRGB. */
+ * groups).  The per-material Kd is the part's real colour (black IC bodies,
+ * white shells, silver shields, tan caps…) — carry it through as COLOR_0
+ * instead of painting everything one grey.  glTF COLOR_0 is linear, MTL Kd
+ * is sRGB.  Coordinates are in millimetres: never rescale them (a 0402 is
+ * only 1 mm long, so a "looks like metres" heuristic would destroy it). */
 function objToGLBArrays(text) {
   const s2l = c => (c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
   const mats = {};
   let mtlName = null;
-  for (const line of text.split('\n')) {
+  const lines = text.split(/\r?\n/);
+  for (const line of lines) {
     if (line.startsWith('newmtl ')) mtlName = line.slice(7).trim();
     else if (line.startsWith('Kd ') && mtlName) {
       const k = line.trim().split(/\s+/).slice(1, 4).map(Number);
@@ -107,10 +212,10 @@ function objToGLBArrays(text) {
   const normals = [];
   const colors = [];
   let cur = null;
-  for (const line of text.split('\n')) {
+  for (const line of lines) {
     if (line.startsWith('v ')) {
       const p = line.trim().split(/\s+/).map(Number);
-      verts.push([p[1], p[2], p[3]]); // OBJ y/z → keep as-is (Z-up assumed)
+      verts.push([p[1], p[2], p[3]]); // OBJ is Z-up already
     } else if (line.startsWith('usemtl ')) {
       cur = mats[line.slice(7).trim()] || null;
     } else if (line.startsWith('f ')) {
@@ -135,78 +240,69 @@ function objToGLBArrays(text) {
   };
 }
 
-for (const lcsc of todo) {
-  const ref = (data.components.find(c => c.lcsc === lcsc) || {}).ref || lcsc;
+const FETCH_VERSION = 2;
+let fetched = 0, skipped = 0, failed = 0;
+
+for (const g of uuidGroups) {
+  const codes = [...g.lcscs].sort();
+  const file = fileFor.get(g.uuid);
+  const prevEntry = manifest[g.uuid];
+  const upToDate = !force && prevEntry && prevEntry.status === 'ok' &&
+    prevEntry.fetched === FETCH_VERSION && prevEntry.file === file &&
+    uuidOfUrl(prevEntry.source_url) === g.uuid && fs.existsSync(path.join(MODELS, file));
+  if (upToDate) { skipped++; continue; }
+  const label = codes.join(',') || g.uuid.slice(0, 8);
+  const url = `https://modules.easyeda.com/3dmodel/${g.uuid}`;
   try {
-    let uuid, j = null;
-    if (repair) {
-      uuid = (manifest[lcsc].source_url.match(/[0-9a-f]{32}/) || [])[0];
-      if (!uuid) throw new Error('no uuid in source_url');
-    } else {
-      let r = await fetch(`https://easyeda.com/api/products/${lcsc}/components`);
-      if (r.status === 403 || r.status === 429) {
-        // the API rate-limits bursts; back off once before giving up
-        await new Promise(res => setTimeout(res, 3000));
-        r = await fetch(`https://easyeda.com/api/products/${lcsc}/components`);
-      }
-      if (!r.ok) throw new Error('api ' + r.status);
-      j = await r.json();
-      // the components doc lists component/owner/symbol/footprint/… uuids;
-      // the 3D model uuid is the last one (verified against known manifest entries)
-      const uuids = [...new Set(JSON.stringify(j).match(/[0-9a-f]{32}/g) || [])];
-      uuid = uuids[uuids.length - 1];
-      if (!uuid) throw new Error('no uuid');
-    }
-    const or = await fetch(`https://modules.easyeda.com/3dmodel/${uuid}`);
+    const or = await fetch(url);
     if (!or.ok) throw new Error('obj ' + or.status);
     const { positions, normals, colors } = objToGLBArrays(await or.text());
     if (positions.length < 12) throw new Error('empty mesh');
-    // unit sanity: EasyEDA OBJs are mm; a sub-millimetre bbox means metres
-    let maxDim = 0;
-    for (let i = 0; i < positions.length; i += 3) {
-      maxDim = Math.max(maxDim, Math.abs(positions[i]), Math.abs(positions[i + 1]), Math.abs(positions[i + 2]));
-    }
-    if (maxDim < 1) {
-      const s = 1000;
-      for (let i = 0; i < positions.length; i++) positions[i] *= s;
-      maxDim *= s;
-    }
-    // plausibility: no board part exceeds ~60 mm; 1000-class OBJs are
-    // placeholder/unit-broken exports and must not become "models"
-    const span = (() => {
-      let a = 0;
-      for (let i = 0; i < positions.length; i += 3) a = Math.max(a, positions[i], positions[i + 1], positions[i + 2]);
-      return a * 2;
-    })();
-    if (span > 100) throw new Error(`implausible bbox ${span.toFixed(0)}mm`);
-    const file = lcsc + '.glb';
-    writeGLB(path.join(MODELS, file), positions, normals, colors);
     const mn = min3(positions), mx = max3(positions);
-    const prev = manifest[lcsc] || {};
-    manifest[lcsc] = Object.assign({}, prev, {
-      file, format: 'glb',
-      bbox_mm: [ +(mx[0] - mn[0]).toFixed(3), +(mx[1] - mn[1]).toFixed(3), +(mx[2] - mn[2]).toFixed(3) ],
+    const dims = [mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]];
+    const span = Math.max(...dims);
+    // EasyEDA OBJs are in millimetres; a 0402 is 1 mm and the largest board
+    // parts are ~60 mm — reject unit-broken exports instead of guessing scale
+    if (!(span > 0.05) || span > 100) throw new Error(`implausible bbox ${dims.map(d => d.toFixed(2)).join('x')} mm`);
+    writeGLB(path.join(MODELS, file), positions, normals, colors);
+    const entry = Object.assign({}, prevEntry, {
+      file,
+      format: 'glb',
+      bbox_mm: dims.map(d => +d.toFixed(3)),
       up_axis: 'z',
       origin_note: 'EasyEDA footprint origin; z=0 approx board top; auto-fetched OBJ, flat-shaded',
-      source_url: `https://modules.easyeda.com/3dmodel/${uuid}`,
+      source_url: url,
       scale_note: 'Units are MILLIMETRES, Z-up (CAD convention).',
       status: 'ok',
-      part: (j && j.result && j.result.title) || prev.part || '',
-      lcsc_item: (j && j.result && j.result.lcsc && j.result.lcsc.url) || prev.lcsc_item || '',
+      fetched: FETCH_VERSION,
+      lcsc: codes[0] || g.uuid,
+      part: (prevEntry && prevEntry.part) || g.title || codes[0] || g.uuid,
     });
-    delete manifest[lcsc].error;
+    delete entry.error;
+    delete entry.bytes;
+    delete entry.optimized;
+    manifest[g.uuid] = entry;
     saveManifest();
-    console.log('ok', lcsc, ref, (mx[0] - mn[0]).toFixed(1) + 'x' + (mx[1] - mn[1]).toFixed(1) + 'x' + (mx[2] - mn[2]).toFixed(1));
+    fetched++;
+    console.log('ok', file.padEnd(16), label.padEnd(28), dims.map(d => d.toFixed(2)).join('x'));
   } catch (e) {
-    // a transient API hiccup must not downgrade a model we already have:
-    // only record 'failed' when there is no good entry to keep
-    const prev = manifest[lcsc];
-    if (!prev || prev.status !== 'ok') {
-      manifest[lcsc] = Object.assign({}, prev, { status: 'failed', error: String(e.message || e) });
+    if (!prevEntry || prevEntry.status !== 'ok') {
+      manifest[g.uuid] = Object.assign({}, prevEntry, { status: 'failed', error: String(e.message || e) });
       saveManifest();
     }
-    console.log('FAIL', lcsc, ref, e.message || e);
+    failed++;
+    console.log('FAIL', label, e.message || e);
   }
-  await new Promise(res => setTimeout(res, 400));
+  await new Promise(res => setTimeout(res, 120));
 }
-console.log('done');
+
+/* Delete .glb files that older manifest entries used but nothing references
+ * any more (rebuilds, merged duplicates, failed leftovers). */
+for (const name of fs.readdirSync(MODELS).filter(f => f.endsWith('.glb'))) {
+  if (!oldReferenced.has(name)) continue;
+  const used = Object.values(manifest).some(e => e && typeof e === 'object' && e.file === name);
+  if (!used) { try { fs.unlinkSync(path.join(MODELS, name)); } catch { /* ignore */ } }
+}
+saveManifest();
+console.log(`done: ${fetched} fetched, ${skipped} already current, ${failed} failed (${selected.length} components on ${boardPaths.length} board${boardPaths.length === 1 ? '' : 's'})`);
+if (fetched) console.log('run "node tools/optimize_models.mjs" next to compress the new GLBs');
