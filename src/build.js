@@ -9,7 +9,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import {
   strokeContours, nestRings, ensureCCW, ensureCW, circleRing, pointInRing, ringArea,
-} from './geom.js?v=56';
+} from './geom.js?v=57';
 
 const num = (s) => parseFloat(s) || 0;
 const U = 0.254;
@@ -613,6 +613,7 @@ export async function buildBoard(data, opts = {}) {
     const mFill = meshFrom(fillTop, matCopperFill, 'copperFillTop');
     if (mFill) {
       attachNets(mFill, fillTopNets, 'Copper fill');
+      mFill.userData.netPickable = false;
       netTargets.push(mFill);
       gCopperTop.add(mFill);
       const coatF = meshFrom(mFill.geometry, matResist, 'resistTopFill');
@@ -628,6 +629,7 @@ export async function buildBoard(data, opts = {}) {
     if (mPour) {
       mPour.visible = visOn('Copper_Area');
       attachNets(mPour, pourTopNets, 'Copper pour');
+      mPour.userData.netPickable = false;
       netTargets.push(mPour);
       gCopperTop.add(mPour);
     }
@@ -645,6 +647,7 @@ export async function buildBoard(data, opts = {}) {
     const mFillB = meshFrom(fillBottom, matCopperFillBottom, 'copperFillBottom');
     if (mFillB) {
       attachNets(mFillB, fillBottomNets, 'Copper fill');
+      mFillB.userData.netPickable = false;
       netTargets.push(mFillB);
       gCopperBottom.add(mFillB);
       const coatFB = meshFrom(mFillB.geometry, matResist, 'resistBottomFill');
@@ -660,6 +663,7 @@ export async function buildBoard(data, opts = {}) {
     if (mPourB) {
       mPourB.visible = visOn('Copper_Area');
       attachNets(mPourB, pourBottomNets, 'Copper pour');
+      mPourB.userData.netPickable = false;
       netTargets.push(mPourB);
       gCopperBottom.add(mPourB);
     }
@@ -718,7 +722,10 @@ export async function buildBoard(data, opts = {}) {
       g.name = 'copperInner' + rec.layer;
       const kind = rec.name ? 'Inner · ' + rec.name : 'Inner layer ' + k;
       if (mTrace) { attachNets(mTrace, nets, kind); netTargets.push(mTrace); g.add(mTrace); }
-      if (mPour) { attachNets(mPour, pourNets, kind); netTargets.push(mPour); g.add(mPour); }
+      if (mPour) {
+        attachNets(mPour, pourNets, kind); mPour.userData.netPickable = false;
+        netTargets.push(mPour); g.add(mPour);
+      }
       gCopperInner.add(g);
       innerLegend.push({
         layer: rec.layer, name: rec.name || 'Inner' + k,

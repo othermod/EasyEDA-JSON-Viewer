@@ -9,9 +9,9 @@
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { parsePCB } from './parser.js?v=56';
-import { buildBoard, BOARD_THEMES, COPPER_FINISHES } from './build.js?v=56';
-import { loadCatalog, createGallery } from './gallery.js?v=56';
+import { parsePCB } from './parser.js?v=57';
+import { buildBoard, BOARD_THEMES, COPPER_FINISHES } from './build.js?v=57';
+import { loadCatalog, createGallery } from './gallery.js?v=57';
 
 /* ---------------- DOM ---------------- */
 const $ = (id) => document.getElementById(id);
@@ -720,7 +720,9 @@ function raycastAt(clientX, clientY, withComponents = true) {
 
   let net = null;
   if (boardApi.netTargets && boardApi.netTargets.length) {
-    const list = boardApi.netTargets.filter(isVisibleDeep);
+    // Large copper pours/fills are visual only: clicking a ground plane must
+    // not select its net; traces, pads and vias are the pick targets.
+    const list = boardApi.netTargets.filter((o) => isVisibleDeep(o) && o.userData.netPickable !== false);
     const hits = raycaster.intersectObjects(list, false);
     for (const h of hits) {
       if (h.distance > ocDist + 0.05) break;

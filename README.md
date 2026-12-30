@@ -118,8 +118,8 @@ all view angles.
 | `B` | board gallery: open it over the current board, or close it (`Esc` closes it too) |
 | `T` | export the gallery card images for the current board |
 | `R` | reset view (refit current side in 2D, Iso in 3D) · `Esc` clears the selected part / net |
-| hover a trace, pad, via or pour | tooltip with the net name and object kind |
-| click a trace, pad, via or pour | highlights all traces, pads, vias and pours on that net (net card shows object counts) |
+| hover a trace, pad or via | tooltip with the net name and object kind |
+| click a trace, pad or via | highlights all traces, pads, vias and pours on that net (net card shows object counts); large copper pours/fills are not pick targets, so a ground plane does not get selected by accident |
 | click a part | info card (ref, value, MPN, LCSC link) + **Focus camera** |
 
 With a catalogue, the landing page is the gallery (`?board=<id>` opens a board,
