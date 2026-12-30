@@ -9,7 +9,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import {
   strokeContours, nestRings, ensureCCW, ensureCW, circleRing, pointInRing, ringArea,
-} from './geom.js?v=39';
+} from './geom.js?v=40';
 
 const num = (s) => parseFloat(s) || 0;
 const U = 0.254;
@@ -1480,7 +1480,7 @@ export async function buildBoard(data, opts = {}) {
     }
     try {
       onProgress?.({ label: 'Placing 3D models…', unit: 'count', loaded: placed, total: toPlace });
-      const gltf = await loadModel(entry.file);
+      const gltf = await loadModel(entry.file, entry.rev || modelRev);
       if (!seatCache.has(entry.file)) seatCache.set(entry.file, detectSeatZ(gltf.scene));
       const model = gltf.scene.clone(true);
       const meta = comp.modelMeta || {};
