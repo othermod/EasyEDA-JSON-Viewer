@@ -9,7 +9,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import {
   strokeContours, nestRings, ensureCCW, ensureCW, circleRing, pointInRing, ringArea,
-} from './geom.js?v=41';
+} from './geom.js?v=42';
 
 const num = (s) => parseFloat(s) || 0;
 const U = 0.254;
@@ -615,6 +615,73 @@ export async function buildBoard(data, opts = {}) {
     }
   }
 
+  /* ---- inner copper layers (multilayer boards) ----
+   * Copper between the faces sits inside the substrate, so it is no part of
+   * the Solid look: X-ray mode shows it at its depth in the stack (layer 21
+   * is the first one below the top face, so a 4-layer board puts it a quarter
+   * of the way down), one tint per layer so a signal layer can be told from
+   * a ground plane. Traces read at near-full opacity; large areas (pours,
+   * planes) stay faint so they tint the board instead of hiding it. */
+  const gCopperInner = groupFor('copperInner');
+  // magenta, violet, coral, lime… — chosen to sit apart from the top face's
+  // copper finish (gold/silver) and the bottom face's cyan
+  const INNER_TINTS = [0xff5ec8, 0x8f7bff, 0xff7a4d, 0xb6ff4d, 0x5ea8ff, 0xffe066];
+  const innerLegend = []; // [{layer, name, color}] top to bottom
+  let copperRevealed = visOn('Track');
+  {
+    const recs = data.innerCopper || [];
+    // stack depth: the file's copper layer count when it states one, otherwise
+    // two faces plus as many inner layers as the highest layer id in use
+    const deepest = recs.reduce((m, r) => Math.max(m, r.layer), 20);
+    const stack = data.copperLayers || deepest - 18;
+    recs.forEach((rec, i) => {
+      const k = rec.layer - 20;             // 1 … stack-1: position from the top face
+      const z = -T * k / stack;
+      const tint = INNER_TINTS[i % INNER_TINTS.length];
+      const matTrace = new THREE.MeshStandardMaterial({
+        color: tint, metalness: 0.55, roughness: 0.34, side: THREE.DoubleSide,
+        transparent: true, opacity: 0.78, depthWrite: false,
+      });
+      const matPour = matTrace.clone();
+      matPour.opacity = 0.30;
+
+      const fillGroups = [];
+      for (const f of rec.fills) for (const g of nestRings(f.rings)) { g.net = f.net || ''; fillGroups.push(g); }
+      const nets = [];
+      const mTrace = meshFrom(mergeParts([
+        positionsOf(strokesGeo(rec.tracks, z + 0.004, nets, netIdOf)),
+        positionsOf(ringsGeo(fillGroups, z + 0.003, nets, netIdOf)),
+      ]), matTrace, 'innerTraces' + rec.layer);
+      // stagger pour groups by a fraction of a micron so coplanar islands
+      // don't z-fight (same trick as the outer pours)
+      const pourNets = [];
+      const mPour = meshFrom(mergeParts(rec.pours.flatMap((p, pi) =>
+        p.groups.map(g => {
+          g.net = p.net || '';
+          return positionsOf(ringsGeo([g], z + 0.002 - pi * 0.00002, pourNets, netIdOf));
+        }))), matPour, 'innerPours' + rec.layer);
+
+      if (!mTrace && !mPour) return;
+      const g = new THREE.Group();
+      g.name = 'copperInner' + rec.layer;
+      // Every copper mesh shares one origin, so transparent passes blend in
+      // creation order — inner copper is created last and would blend over
+      // the top face. Drawing it first puts it under the copper of whichever
+      // face is in view, on both sides of the board.
+      g.renderOrder = -1;
+      const kind = rec.name ? 'Inner · ' + rec.name : 'Inner layer ' + k;
+      if (mTrace) { attachNets(mTrace, nets, kind); netTargets.push(mTrace); g.add(mTrace); }
+      if (mPour) { attachNets(mPour, pourNets, kind); netTargets.push(mPour); g.add(mPour); }
+      gCopperInner.add(g);
+      innerLegend.push({
+        layer: rec.layer, name: rec.name || 'Inner' + k,
+        color: '#' + tint.toString(16).padStart(6, '0'),
+      });
+    });
+  }
+  gCopperInner.visible = false; // X-ray only; setXray()/setReveal() own this
+  gNetHi.renderOrder = 9;        // net highlight stays on top of every layer
+
   /* ---- pads (SMD/TH from footprints and global pad items) ---- */
   // EasyEDA can also encode through-hole drills as separate HOLE items. Only
   // link a hole to a pad when their centres truly coincide; never move pad
@@ -977,6 +1044,7 @@ export async function buildBoard(data, opts = {}) {
       e.m.depthWrite = on ? false : e.base.depthWrite;
     }
     applyBoardPalette();
+    gCopperInner.visible = on && copperRevealed;
   }
 
   /* ---- procedural bodies (fallback where no 3D model) ---- */
@@ -1697,6 +1765,10 @@ export async function buildBoard(data, opts = {}) {
   for (const v of data.vias) addNet(v.net, 'vias');
   for (const g of poursTop) addNet(g.net, 'pours');
   for (const g of poursBottom) addNet(g.net, 'pours');
+  for (const rec of data.innerCopper || []) {
+    for (const s of rec.tracks) addNet(s.net, 'tracks');
+    for (const p of rec.pours) for (const g of p.groups) addNet(p.net, 'pours');
+  }
 
   let netHiMesh = null;
   function setNetHighlight(name) {
@@ -1754,6 +1826,9 @@ export async function buildBoard(data, opts = {}) {
   return {
     root, center, layers, compGroups, modelStatus, placementReport,
     netNames, netTargets, netSummary, setNetHighlight,
+    /** inner copper layers with their X-ray tint, top to bottom (empty on a
+     *  two-layer board) */
+    innerLayers: innerLegend,
     bounds: { w: bb.w, h: bb.h, cx: bb.cx, cy: bb.cy, thickness: T },
     mats: {
       matBoardTop, matBoardEdge, matCopper, matCopperBottom, matCopperPour,
@@ -1775,8 +1850,10 @@ export async function buildBoard(data, opts = {}) {
     isXray: () => xrayOn,
     /** show/hide the copper stack (traces, fills, pours and their resist coat) */
     setReveal(reveal) {
+      copperRevealed = reveal;
       gCopperTop.visible = reveal;
       gCopperBottom.visible = reveal;
+      gCopperInner.visible = reveal && xrayOn;
     },
     dispose() {
       root.traverse(o => {

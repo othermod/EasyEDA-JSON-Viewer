@@ -9,9 +9,9 @@
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { parsePCB } from './parser.js?v=41';
-import { buildBoard, BOARD_THEMES, COPPER_FINISHES } from './build.js?v=41';
-import { loadCatalog, createGallery } from './gallery.js?v=41';
+import { parsePCB } from './parser.js?v=42';
+import { buildBoard, BOARD_THEMES, COPPER_FINISHES } from './build.js?v=42';
+import { loadCatalog, createGallery } from './gallery.js?v=42';
 
 /* ---------------- DOM ---------------- */
 const $ = (id) => document.getElementById(id);
@@ -496,7 +496,7 @@ async function buildCurrent() {
   clearSelection();
   hoverDirty = false;
   hideNetTip();
-  if (boardApi) { scene.remove(boardApi.root); boardApi.dispose(); boardApi = null; }
+  if (boardApi) { scene.remove(boardApi.root); boardApi.dispose(); boardApi = null; syncXrayLegend(); }
   const api = await buildBoard(boardData, { ...opts, onProgress: onBuildProgress });
   if (token !== loadToken) { api.dispose(); return false; }
   boardApi = api;
@@ -658,8 +658,9 @@ function updateStats(data) {
     ? currentEntry.title + (currentEntry.subtitle ? '  ·  ' + currentEntry.subtitle : '')
     : fileNameLabel(data.title);
   elTitle.textContent = title;
+  const layers = data.copperLayers > 2 ? `<span>${data.copperLayers} layers</span>` : '';
   elStats.innerHTML =
-    `<span>${w.toFixed(1)} × ${h.toFixed(1)} mm</span>` +
+    `<span>${w.toFixed(1)} × ${h.toFixed(1)} mm</span>` + layers +
     `<span>${s.components} parts</span>` +
     `<span>${s.vias} vias</span>` +
     `<span>${s.tracks} tracks</span>` +
@@ -1082,7 +1083,8 @@ async function exportThumbs({ download = true } = {}) {
   for (const [k, layer] of Object.entries(boardApi.layers)) layerVis[k] = layer.visible;
   try {
     boardApi.setXray(false);
-    for (const layer of Object.values(boardApi.layers)) layer.visible = true;
+    // inner copper is X-ray only — it is not part of the card images' look
+    for (const [k, layer] of Object.entries(boardApi.layers)) if (k !== 'copperInner') layer.visible = true;
     clearSelection();
     const views = renderThumbViews();
     const images = await composeThumbs(views);
@@ -1099,6 +1101,7 @@ async function exportThumbs({ download = true } = {}) {
   } finally {
     boardApi.setXray(look.xray);
     for (const [k, layer] of Object.entries(boardApi.layers)) layer.visible = layerVis[k];
+    syncXrayLegend();
   }
 }
 
@@ -1122,7 +1125,7 @@ function wireUI() {
     boardApi.layers.bodies.visible = e.target.checked;
     boardApi.layers.models.visible = e.target.checked;
   });
-  $('chk-pcb').addEventListener('change', (e) => boardApi?.setXray(!e.target.checked));
+  $('chk-pcb').addEventListener('change', (e) => { boardApi?.setXray(!e.target.checked); syncXrayLegend(); });
   $('chk-rotate').addEventListener('change', (e) => { controls.autoRotate = e.target.checked && viewMode === '3d'; });
   $('btn-2d').addEventListener('click', () => setViewMode('2d'));
   $('btn-3d').addEventListener('click', () => setViewMode('3d'));
@@ -1221,6 +1224,35 @@ function applyToggles() {
   boardApi.setTheme(opts.theme);
   boardApi.setFinish(opts.finish);
   boardApi.setXray(!$('chk-pcb').checked);
+  syncXrayLegend();
+}
+
+/** X-ray mode shows a multilayer board's inner copper, one tint per layer;
+ *  the legend in the control bar names them. Nothing to show in Solid mode or
+ *  on a two-layer board. */
+let legendFor = null;
+function syncXrayLegend() {
+  const show = !!boardApi && !!boardApi.isXray?.() && boardApi.innerLayers?.length > 0;
+  const box = $('xray-legend');
+  if (show && legendFor !== boardApi) {
+    box.textContent = '';
+    const label = document.createElement('span');
+    label.className = 'ctl-label';
+    label.textContent = 'Inner';
+    box.appendChild(label);
+    for (const l of boardApi.innerLayers) {
+      const item = document.createElement('span');
+      item.className = 'lg';
+      item.title = l.name + ' — copper layer inside the board';
+      const dot = document.createElement('i');
+      dot.style.background = dot.style.color = l.color;
+      item.append(dot, document.createTextNode(l.name));
+      box.appendChild(item);
+    }
+    legendFor = boardApi;
+  }
+  box.classList.toggle('show', show);
+  $('xray-sep').classList.toggle('show', show);
 }
 
 /** Thickness change: rebuild in place; the camera is left where it is. */

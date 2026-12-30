@@ -76,6 +76,16 @@
   }
   .sep { width: 1px; height: 22px; background: var(--panel-border); }
 
+  /* X-ray legend (multilayer boards): shown only while X-ray is on */
+  #xray-sep, #xray-legend { display: none; }
+  #xray-sep.show { display: block; }
+  #xray-legend.show { display: flex; }
+  #xray-legend .lg {
+    display: inline-flex; align-items: center; gap: 5px;
+    font-size: 12px; color: var(--text); white-space: nowrap;
+  }
+  #xray-legend .lg i { width: 9px; height: 9px; border-radius: 50%; box-shadow: 0 0 8px; }
+
   button, select {
     font: inherit; font-size: 12px; color: var(--text);
     background: rgba(255,255,255,0.055);
@@ -385,9 +395,11 @@
     <label class="toggle"><input type="checkbox" id="chk-silk" checked><span class="sw"></span>Silk</label>
     <label class="toggle" title="Component labels: designators & values. Board/title text follows Silk."><input type="checkbox" id="chk-labels" checked><span class="sw"></span>Labels</label>
     <label class="toggle"><input type="checkbox" id="chk-parts" checked><span class="sw"></span>Parts</label>
-    <label class="toggle" title="PCB substrate (X). Turn off to make the board transparent: top and bottom copper, pads and silkscreen show together (bottom copper turns cyan)."><input type="checkbox" id="chk-pcb" checked><span class="sw"></span>PCB</label>
+    <label class="toggle" title="PCB substrate (X). Turn off for X-ray: the board turns transparent so copper, pads and silkscreen on both faces show together (bottom copper turns cyan; inner layers get their own colour)."><input type="checkbox" id="chk-pcb" checked><span class="sw"></span>PCB</label>
     <label class="toggle" id="lbl-rotate" title="Turntable auto-rotate (3D mode only)"><input type="checkbox" id="chk-rotate"><span class="sw"></span>Spin</label>
   </div>
+  <div class="sep" id="xray-sep"></div>
+  <div class="ctl-group" id="xray-legend"></div>
   <div class="sep"></div>
   <div class="ctl-group">
     <span class="ctl-label">Style</span>
@@ -480,6 +492,6 @@
   }
 }
 </script>
-<script type="module" src="./src/main.js?v=41"></script>
+<script type="module" src="./src/main.js?v=42"></script>
 </body>
 </html>

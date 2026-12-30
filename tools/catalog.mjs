@@ -81,6 +81,11 @@ for (const file of files) {
     }
     for (const comp of data.components || []) for (const p of comp.pads || []) if (p.net) nets.add(p.net);
     for (const p of data.pads || []) if (p.net) nets.add(p.net);
+    for (const rec of data.innerCopper || []) {
+      for (const s of rec.tracks || []) if (s.net) nets.add(s.net);
+      for (const f of rec.fills || []) if (f.net) nets.add(f.net);
+      for (const p of rec.pours || []) if (p.net) nets.add(p.net);
+    }
     const stats = {
       ...(size ? { size: `${size.w.toFixed(1)} × ${size.h.toFixed(1)} mm` } : {}),
       parts: s.components, nets: nets.size, pads: s.pads, vias: s.vias, tracks: s.tracks,

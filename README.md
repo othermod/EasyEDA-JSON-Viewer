@@ -139,7 +139,12 @@ fades to a faint glassy tint and the top/bottom copper, pours, pads and
 silkscreen are drawn translucent without occluding each other, so traces and
 pads on both sides are visible together from Front, Back or any 3D angle. In
 this mode bottom-side metal is tinted cool cyan while top-side metal keeps the
-selected finish, making the two layers easy to tell apart. Net hover/click works
+selected finish, making the two layers easy to tell apart. On a multilayer
+board the **inner layers** take part at their real depth in the stack — tracks,
+copper areas and planes — each in its own colour (magenta, violet, … from the
+top inner layer down), named by a legend that appears in the control bar; they
+take part in net hover/click like surface copper. Inner copper is never shown
+in Solid mode, where it sits inside the opaque board. Net hover/click works
 through the transparent board and still highlights the whole net on both sides;
 turn **Parts** off as well to uncover copper hidden under component bodies.
 Switching PCB back on restores the exact opaque layered look.
@@ -192,6 +197,9 @@ Everything in the EasyEDA source JSON, in real millimetre scale:
 - net inspection: copper tracks, pads, vias, copper pours and solid copper
   regions carry their net from the source JSON; hovering shows the net name,
   clicking highlights the whole net in cyan (both board sides)
+- inner copper layers on multilayer boards (EasyEDA layer ids 21–32): tracks,
+  solid regions, copper areas and plane zones with their clearance cut-outs,
+  kept per layer and shown in X-ray mode (see Controls)
 - component 3D models: real STEP→GLB models fetched from LCSC/EasyEDA (see below),
   with procedural extruded bodies as fallback. A GLB is only attached when the
   footprint itself references a 3D model (layer-19 SVGNODE); otherwise the
@@ -260,12 +268,12 @@ as procedural bodies.
 - Pads/graphics on layers added after the original implementation (layer 3/4
   SILK/copper fills, mask text, global top-level pads, oval pads) are rendered
   where the source JSON defines them; any layer we have not seen yet is skipped.
-- Only the two outer copper layers are drawn. A multilayer board's inner layers
-  (EasyEDA layer ids 21–32: tracks, copper areas, plane zones) are not shown —
-  in Solid or X-ray — and their copper areas are left out rather than painted
-  onto a face. The stack size is still read from the file's layer table
+- Inner copper layers exist in X-ray mode only (see Controls). Their depth is
+  assumed evenly spaced through the board — the real stack-up is not in the
+  file — and large planes are drawn faint so they tint what is above them
+  rather than hide it. The stack size comes from the file's layer table
   (`copperLayers` in the parsed data; a 4-layer board reads 1, 2, 21, 22), which
-  is what the catalogue's `layers` stat uses.
+  is also what the catalogue's `layers` stat uses.
 - Some LCSC codes only ship placeholder 3D exports on EasyEDA (≈1 m bounding
   boxes). The plausibility gate rejects them, so those parts render as
   procedural bodies with a category tint (caps tan, inductors grey, switches

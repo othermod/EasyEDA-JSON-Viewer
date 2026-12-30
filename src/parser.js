@@ -18,7 +18,7 @@
  *   LIB   ~ x ~ y ~ `attrs` ~ rot ~ ~ gId ~ ... #@$ item #@$ item ...
  */
 
-import { parsePathD, circleRing, cleanPts, nestRings, pointInRing } from './geom.js?v=41';
+import { parsePathD, circleRing, cleanPts, nestRings, pointInRing } from './geom.js?v=42';
 
 export const UNIT_MM = 0.254; // 1 EasyEDA unit = 10 mil = 0.254 mm
 
@@ -45,6 +45,8 @@ export function parsePCB(json, fileName) {
     copperFillBottom: [], // {rings, net} flat rings for solid copper regions on layer 2
     pours: [],            // {layer, net, groups:[{outer, holes}]} nested ring groups
     vias: [],             // {x, y, rOut, rIn, sizeMm, net}
+    innerCopper: [],      // per inner layer (21…32), top to bottom:
+                          // {layer, name, color, tracks, fills, pours}
     silkTop: [],          // strokes
     silkBottom: [],
     silkFillTop: [],      // {rings, kind?, string?}
@@ -312,15 +314,40 @@ export function parsePCB(json, fileName) {
         const valid = rings.filter(r => r.pts.length >= 3);
         if (!valid.length) break;
         track(valid.flatMap(r => r.pts));
-        // only the two outer layers are board surfaces. Pours on inner layers
-        // (21…) sit inside the stack — not drawn, like inner-layer tracks.
+        // the two outer layers are board surfaces. Pours on inner layers
+        // (21…) sit inside the stack: kept per layer (shown in X-ray only),
+        // like inner-layer tracks.
         if (layer === L.TOP || layer === L.BOTTOM) data.pours.push({ layer, net, groups: nestRings(valid) });
+        else if (isInner(layer)) inner(layer).pours.push({ layer, net, groups: nestRings(valid) });
+        break;
+      }
+      case 'PLANEZONE': {
+        // PLANEZONE~layer~net~fill~id~path — an inner-layer plane (e.g. GND),
+        // stored already clipped: one path holding the plane's contour plus
+        // its clearance cut-outs around pads, tracks and vias
+        const layer = num(f[1]), net = f[2] || '';
+        const rings = pathRings(f[5] || '');
+        if (!rings.length || !isInner(layer)) break;
+        track(rings.flatMap(r => r.pts));
+        inner(layer).pours.push({ layer, net, groups: nestRings(rings), plane: true });
         break;
       }
       default:
         break;
     }
   }
+
+  // inner copper layers (EasyEDA ids 21…32: Inner1 is the first one below the
+  // top face). The build shows them in X-ray mode only, at their stack depth.
+  const isInner = (layer) => layer >= 21 && layer <= 32;
+  const inner = (layer) => {
+    let r = data.innerCopper.find(i => i.layer === layer);
+    if (!r) {
+      r = { layer, name: '', color: '', tracks: [], fills: [], pours: [] };
+      data.innerCopper.push(r);
+    }
+    return r;
+  };
 
   function routeStroke(s, ctx) {
     if (ctx.component) { ctx.component.strokes.push(s); return; }
@@ -329,6 +356,7 @@ export function parsePCB(json, fileName) {
     else if (s.layer === L.SILK_TOP) data.silkTop.push(s);
     else if (s.layer === L.SILK_BOTTOM) data.silkBottom.push(s);
     else if (s.layer === L.OUTLINE) outlineSegs.push(s);
+    else if (isInner(s.layer)) inner(s.layer).tracks.push(s);
   }
 
   function routeText(rec) {
@@ -342,6 +370,7 @@ export function parsePCB(json, fileName) {
   function routeFill(rings, layer, net = '') {
     if (layer === L.TOP) { data.copperFillTop.push({ rings, net }); return; }
     if (layer === L.BOTTOM) { data.copperFillBottom.push({ rings, net }); return; }
+    if (isInner(layer)) { inner(layer).fills.push({ rings, net }); return; }
     const rec = { type: 'fill', rings };
     if (layer === L.SILK_TOP) data.silkFillTop.push(rec);
     else if (layer === L.SILK_BOTTOM) data.silkFillBottom.push(rec);
@@ -464,19 +493,24 @@ export function parsePCB(json, fileName) {
   // layers plus the inner layers (21…32) the stack enables. EasyEDA flags
   // exactly the layers of the configured stack, so a 4-layer board reads
   // 1, 2, 21, 22. null when the file has no layer table.
+  data.innerCopper.sort((a, b) => a.layer - b.layer); // top to bottom
   let innerLayers = 0, hasLayerTable = false;
   for (const l of json.layers || []) {
     hasLayerTable = true;
     const p = String(l).split('~');
     const id = num(p[0]);
     if (id >= 21 && id <= 32 && p[3] === 'true') innerLayers++;
+    // the table also names each layer and gives its editor colour
+    const rec = data.innerCopper.find(r => r.layer === id);
+    if (rec) { rec.name = p[1] || ''; rec.color = p[2] || ''; }
   }
   data.copperLayers = hasLayerTable ? 2 + innerLayers : null;
 
   data.stats = {
     components: data.components.length,
     vias: data.vias.length,
-    tracks: data.copperTop.length + data.copperBottom.length,
+    tracks: data.copperTop.length + data.copperBottom.length +
+      data.innerCopper.reduce((s, r) => s + r.tracks.length, 0),
     pads: data.components.reduce((s, c) => s + c.pads.length, 0) + data.pads.length,
     outlineLoops: data.outlineRings.length,
     holes: data.holes.length,
