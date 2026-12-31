@@ -9,10 +9,11 @@
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { parsePCB } from './parser.js?v=70';
-import { buildBoard, BOARD_THEMES, COPPER_FINISHES } from './build.js?v=70';
-import { loadCatalog, createGallery, viewableVersions, boardUrl } from './gallery.js?v=70';
-import { wireMenu, openMenu, fillFilesMenu } from './menus.js?v=70';
+import { parsePCB } from './parser.js?v=72';
+import { buildBoard, BOARD_THEMES, COPPER_FINISHES } from './build.js?v=72';
+import { loadCatalog, createGallery, viewableVersions, boardUrl } from './gallery.js?v=72';
+import { wireMenu, openMenu, fillFilesMenu } from './menus.js?v=72';
+import { createPartList } from './parts.js?v=72';
 
 /* ---------------- DOM ---------------- */
 const $ = (id) => document.getElementById(id);
@@ -494,10 +495,14 @@ function zoomBy(factor) {
   flyTo(target.clone().add(offset.setLength(dist)), target, 250);
 }
 
+/** Zoom to a part, turning the board over when it is on the other side. */
 function focusComp(comp) {
+  const side = comp.side === 'bottom' ? 'back' : 'front';
   const f = comp._focus || { x: 0, z: 0 };
   const span = Math.max(12, Math.min(45, (boardApi?.bounds.w || 100) * 0.22));
   if (viewMode === '2d') {
+    twoDSide = side;
+    updatePresetButtons(side);
     updateOrthoFrustum();
     const zoom = Math.max(controls2d.minZoom, Math.min(controls2d.maxZoom, (camera2d.top * 2) / span));
     camera2d.zoom = zoom;
@@ -507,6 +512,10 @@ function focusComp(comp) {
   }
   const tgt = new THREE.Vector3(f.x, 0, f.z);
   const dir = camera3d.position.clone().sub(controls3d.target).normalize();
+  // look down on the part's own side, never along the board's edge
+  dir.y = Math.max(0.6, Math.abs(dir.y)) * (side === 'back' ? -1 : 1);
+  dir.normalize();
+  updatePresetButtons(null);
   const dist = Math.max(14, Math.min(40, (boardApi?.bounds.w || 100) * 0.22));
   flyTo(tgt.clone().add(dir.multiplyScalar(dist)), tgt, 800);
 }
@@ -641,6 +650,8 @@ async function loadJsonText(text, name, entry = null, version = null) {
     applyModeState();
     if (viewMode === '2d') fit2D('front'); else apply3DPreset('iso', true);
     updateStats(data);
+    partList.setParts(data.components);
+    $('part-count').textContent = data.components.length;
     gallery?.markCurrent(entry, version);
     updateBoardBar();
     document.title = [entry?.title || fileNameLabel(name), version?.version].filter(Boolean).join(' ') + ' · ' + siteName();
@@ -913,6 +924,8 @@ function selectComp(comp) {
       }
     });
   });
+  boardApi.setPartMarker(comp);
+  partList.setCurrent(comp);
   showCard(comp);
 }
 
@@ -927,6 +940,8 @@ function deselect() {
     }
   });
   selectedComp = null;
+  boardApi?.setPartMarker(null);
+  partList.setCurrent(null);
   elCard.hidden = true;
 }
 
@@ -1258,6 +1273,17 @@ function updateBoardBar() {
   if (currentEntry?.store) $('btn-buy').href = currentEntry.store;
 }
 
+/** Side panel tabs: 'display' (layers, colours…) or 'parts'. */
+function showTab(name) {
+  for (const tab of ['display', 'parts']) {
+    $('tab-' + tab).hidden = tab !== name;
+    $('btn-tab-' + tab).classList.toggle('active', tab === name);
+    $('btn-tab-' + tab).setAttribute('aria-selected', String(tab === name));
+  }
+}
+
+const partList = createPartList({ onPick: (comp) => { selectComp(comp); focusComp(comp); } });
+
 function togglePanel(open = document.body.classList.contains('panel-closed')) {
   document.body.classList.toggle('panel-closed', !open);
   $('btn-panel').setAttribute('aria-expanded', String(open));
@@ -1287,6 +1313,8 @@ function wireUI() {
   $('btn-help').addEventListener('click', () => $('help').showModal());
   $('help').addEventListener('click', (e) => { if (e.target === $('help') || e.target.closest('.close')) $('help').close(); });
   $('btn-panel').addEventListener('click', () => togglePanel());
+  $('btn-tab-display').addEventListener('click', () => showTab('display'));
+  $('btn-tab-parts').addEventListener('click', () => showTab('parts'));
   togglePanel(!window.matchMedia('(max-width: 860px)').matches);
   $('btn-zoom-in').addEventListener('click', () => zoomBy(1.4));
   $('btn-zoom-out').addEventListener('click', () => zoomBy(1 / 1.4));
@@ -1347,7 +1375,7 @@ function wireUI() {
     const menu = openMenu();
     if (menu) { if (k === 'escape') { menu.close(); menu.focus(); } return; }
     // leave a focused control the keys it uses itself
-    if (e.target.tagName === 'SELECT') return;
+    if (e.target.tagName === 'SELECT' || e.target.type === 'search') return;
     if (k === ' ' && e.target !== document.body && e.target !== canvas) return;
     if (k === '?') { $('help').showModal(); return; }
     // while the gallery is open it owns the screen; only B / Esc reach the viewer
@@ -1356,6 +1384,7 @@ function wireUI() {
     if (k === 'b') toggleGallery();
     else if (k === 'h') { document.body.classList.toggle('ui-hidden'); resize(); }
     else if (k === 'l') togglePanel();
+    else if (k === 'p') { e.preventDefault(); togglePanel(true); showTab('parts'); $('part-search').focus(); }
     else if (k === '+' || k === '=') zoomBy(1.4);
     else if (k === '-') zoomBy(1 / 1.4);
     else if (k === 'm') setViewMode(viewMode === '2d' ? '3d' : '2d');

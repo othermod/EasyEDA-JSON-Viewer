@@ -372,10 +372,11 @@ function subtractRing(poly, ring) {
   return pieces;
 }
 
-/** Cut round holes [{ x, y, r }] out of flat triangles (xyz triples). */
-export function cutHoles(tris, holes) {
+/** Cut round holes [{ x, y, r }] out of flat triangles (xyz triples). `ids`,
+ *  one value per triangle, is updated in place to match the result. */
+export function cutHoles(tris, holes, ids = null) {
   const rings = holes.map((h) => circleRing(h.x, h.y, h.r, 24));
-  const out = [];
+  const out = [], outIds = [];
   for (let i = 0; i < tris.length; i += 9) {
     let pieces = [[0, 3, 6].map((k) => [tris[i + k], tris[i + k + 1], tris[i + k + 2]])];
     const xs = pieces[0].map((p) => p[0]), ys = pieces[0].map((p) => p[1]);
@@ -384,7 +385,14 @@ export function cutHoles(tris, holes) {
       if (h.x + h.r < x0 || h.x - h.r > x1 || h.y + h.r < y0 || h.y - h.r > y1) return;
       pieces = pieces.flatMap((p) => (circleTouches(p, h) ? subtractRing(p, rings[n]) : [p]));
     });
-    for (const p of pieces) for (let k = 2; k < p.length; k++) out.push(...p[0], ...p[k - 1], ...p[k]);
+    for (const p of pieces) for (let k = 2; k < p.length; k++) {
+      out.push(...p[0], ...p[k - 1], ...p[k]);
+      if (ids) outIds.push(ids[i / 9]);
+    }
+  }
+  if (ids) {
+    ids.length = 0;
+    for (const id of outIds) ids.push(id);
   }
   return new Float32Array(out);
 }

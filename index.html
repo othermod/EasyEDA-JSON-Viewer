@@ -91,10 +91,15 @@
   .menu button[aria-current] { background: rgba(31,123,179,0.28); }
 
   /* ---------------- side panel ---------------- */
-  #panel { grid-area: panel; overflow-y: auto; background: var(--bar); border-right: 1px solid var(--line); scrollbar-width: thin; scrollbar-color: #3a3e43 transparent; }
-  #panel section { padding: 14px 16px 16px; border-bottom: 1px solid var(--line); }
-  #panel section:last-child { border-bottom: 0; }
-  #panel h2 { font-size: 13px; font-weight: 700; margin-bottom: 8px; }
+  #panel { grid-area: panel; display: flex; flex-direction: column; min-height: 0; background: var(--bar); border-right: 1px solid var(--line); }
+  .tab { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #3a3e43 transparent; }
+  .tabs { display: flex; flex: none; margin: 10px 12px; }
+  .tabs button { flex: 1; }
+  .tabs button.active { background: #3a3e43; }
+  #part-count { font-weight: 400; color: var(--dim); }
+  #tab-display section { padding: 14px 16px 16px; border-bottom: 1px solid var(--line); }
+  #tab-display section:last-child { border-bottom: 0; }
+  #tab-display h2 { font-size: 13px; font-weight: 700; margin-bottom: 8px; }
   .layer {
     display: flex; align-items: center; justify-content: space-between; height: 32px; margin: 0 -8px; padding: 0 8px;
     border-radius: 4px; cursor: pointer; user-select: none;
@@ -107,6 +112,24 @@
   .layer input:not(:checked) ~ .on { display: none; }
   .layer input:not(:checked) ~ .off { display: block; }
   .layer:has(:focus-visible), .btn:has(:focus-visible), .swatch:has(:focus-visible) { outline: 2px solid var(--blue-text); outline-offset: 2px; }
+
+  /* ---------------- parts list ---------------- */
+  #tab-parts { padding: 0 8px 12px; }
+  #part-search {
+    position: sticky; top: 0; z-index: 2; display: block; width: calc(100% - 8px); height: 34px; margin: 0 4px 4px; padding: 0 10px;
+    border: 1px solid #3a3e43; border-radius: 4px; background: var(--raised); font: inherit; color: var(--text); color-scheme: dark;
+  }
+  #part-search::placeholder { color: var(--dim); }
+  #part-search:focus-visible { outline-offset: -1px; }
+  #part-list h3 { padding: 12px 8px 4px; font-size: 13px; font-weight: 700; }
+  #part-list h3 span { font-weight: 400; color: var(--dim); }
+  #part-list button { display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; gap: 8px; width: 100%; height: 28px; padding: 0 8px; font-weight: 400; text-align: left; }
+  #part-list button > * { overflow: hidden; text-overflow: ellipsis; }
+  #part-list b { font-weight: 600; color: var(--text); }
+  #part-list small { font-size: 12px; }
+  #part-list button[aria-current] { background: rgba(31,123,179,0.35); color: var(--text); }
+  #part-list button:focus-visible { outline-offset: -2px; }
+  #part-empty { padding: 16px 8px; color: var(--dim); }
 
   .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 32px; }
   .row > :first-child { color: var(--dim); }
@@ -277,6 +300,8 @@
     #viewbar button, #viewbar .btn { padding: 0 9px; }
     #btn-zoom-in, #btn-zoom-out, [data-preset="edge"], [data-preset="corner"] { display: none; }
     #board-menu { position: fixed; top: calc(var(--bar-h) + 6px); left: 10px; width: calc(100vw - 20px); }
+    /* the parts list and the board share the screen: keep the card small */
+    body:not(.panel-closed) #info-card :is(dl, #card-focus) { display: none; }
     .card { top: auto; bottom: 10px; left: 10px; right: 10px; width: auto; }
     .g-wrap { width: calc(100% - 32px); }
     dialog .cols { grid-template-columns: 1fr; }
@@ -328,7 +353,7 @@
     </div>
   </nav>
   <div class="spacer"></div>
-  <button id="btn-panel" class="board-only square" title="Show or hide the layers panel (L)" aria-label="Layers panel"><svg class="icon" aria-hidden="true"><use href="#i-panel"/></svg></button>
+  <button id="btn-panel" class="board-only square" title="Show or hide the side panel (L)" aria-label="Side panel"><svg class="icon" aria-hidden="true"><use href="#i-panel"/></svg></button>
   <button id="btn-open" class="collapse" title="Open an EasyEDA board file from your computer" aria-label="Open file"><svg class="icon" aria-hidden="true"><use href="#i-open"/></svg><span class="label">Open file</span></button>
   <div class="menu-wrap board-only" id="files-wrap" hidden>
     <button id="btn-files" class="collapse" aria-haspopup="true" aria-expanded="false" aria-label="Download files"><svg class="icon" aria-hidden="true"><use href="#i-save"/></svg><span class="label">Files</span></button>
@@ -348,7 +373,12 @@
   <input type="file" id="file-input" accept=".json,application/json" hidden>
 </header>
 
-<aside id="panel" class="board-only" aria-label="Board settings">
+<aside id="panel" class="board-only" aria-label="Board settings and parts">
+  <div class="tabs segment" role="tablist">
+    <button id="btn-tab-display" class="active" role="tab" aria-selected="true" aria-controls="tab-display">Display</button>
+    <button id="btn-tab-parts" role="tab" aria-selected="false" aria-controls="tab-parts" title="Find a part (P)">Parts <span id="part-count"></span></button>
+  </div>
+  <div id="tab-display" class="tab" role="tabpanel" aria-labelledby="btn-tab-display">
   <section>
     <h2>Layers</h2>
     <label class="layer">Parts<input type="checkbox" class="sr" id="chk-parts" checked><svg class="icon on" aria-hidden="true"><use href="#i-eye"/></svg><svg class="icon off" aria-hidden="true"><use href="#i-eye-off"/></svg></label>
@@ -380,6 +410,12 @@
     <h2>Board details</h2>
     <dl id="board-stats"></dl>
   </section>
+  </div>
+  <div id="tab-parts" class="tab" role="tabpanel" aria-labelledby="btn-tab-parts" hidden>
+    <input type="search" id="part-search" placeholder="Find a part" aria-label="Find a part by name, value or part number" autocomplete="off" spellcheck="false">
+    <div id="part-list"></div>
+    <p id="part-empty" hidden>No parts match.</p>
+  </div>
 </aside>
 
 <main id="stage">
@@ -472,7 +508,8 @@
       <h3>Everything else</h3>
       <dl>
         <dt>X-ray on or off</dt><dd><kbd>X</kbd></dd>
-        <dt>Layers panel</dt><dd><kbd>L</kbd></dd>
+        <dt>Side panel</dt><dd><kbd>L</kbd></dd>
+        <dt>Find a part</dt><dd><kbd>P</kbd></dd>
         <dt>All boards</dt><dd><kbd>B</kbd></dd>
         <dt>Save image</dt><dd><kbd>S</kbd></dd>
         <dt>Hide everything but the board</dt><dd><kbd>H</kbd></dd>
@@ -491,6 +528,6 @@
   }
 }
 </script>
-<script type="module" src="./src/main.js?v=70"></script>
+<script type="module" src="./src/main.js?v=72"></script>
 </body>
 </html>

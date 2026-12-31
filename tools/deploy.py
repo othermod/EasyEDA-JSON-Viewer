@@ -168,37 +168,49 @@ def escape(s):
     return str(s).replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;').replace('"', '&quot;')
 
 
-def og_cover(thumb, project):
-    """1200 × 630 link-preview image: a board's 3D render on the site's dark
-    background. Needs Pillow; returns JPEG bytes or None."""
+def cover_font(size, weight):
+    """The interface font, or a system one when Pillow cannot read it."""
+    from PIL import ImageFont
     try:
-        from PIL import Image, ImageDraw, ImageFilter, ImageFont
+        font = ImageFont.truetype(str(ROOT / 'vendor/fonts/open-sans.woff2'), size)
+        font.set_variation_by_axes([weight])
+        return font
+    except (OSError, NotImplementedError):
+        pass
+    for path in ('DejaVuSans-Bold.ttf', 'LiberationSans-Bold.ttf', 'Arialbd.ttf', 'Helvetica.ttc'):
+        try:
+            return ImageFont.truetype(path, size)
+        except OSError:
+            continue
+    return None
+
+
+def og_cover(thumb, project):
+    """1200 × 630 link-preview image: a board's 3D render under the site name,
+    in the viewer's own colours. Needs Pillow; returns JPEG bytes or None."""
+    try:
+        from PIL import Image, ImageDraw
     except ImportError:
         warn('Pillow not installed — no og-cover.jpg (pip install Pillow)')
         return None
-    W, H = 1200, 630
-    img = Image.new('RGB', (W, H), (11, 13, 18))
-    glow = Image.new('L', (W, H), 0)
-    ImageDraw.Draw(glow).ellipse((W * 0.05, -H * 0.5, W * 0.95, H * 1.1), fill=70)
-    glow = glow.filter(ImageFilter.GaussianBlur(160))
-    img = Image.composite(Image.new('RGB', (W, H), (46, 56, 44)), img, glow)
+    W, H, MARGIN, TOP = 1200, 630, 60, 160
+    img = Image.new('RGB', (W, H), '#1a1c1f')
 
     board = Image.open(io.BytesIO(thumb)).convert('RGBA')
-    board.thumbnail((int(W * 0.84), int(H * 0.84)), Image.LANCZOS)
-    img.paste(board, ((W - board.width) // 2, (H - board.height) // 2 + 24), board)
+    board = board.crop(board.getchannel('A').getbbox())   # drop the empty border
+    scale = min((W - 2 * MARGIN) / board.width, (H - TOP - 30) / board.height)
+    board = board.resize((round(board.width * scale), round(board.height * scale)), Image.LANCZOS)
+    img.paste(board, ((W - board.width) // 2, TOP + (H - TOP - 30 - board.height) // 2), board)
 
-    for font_path in ('/usr/share/fonts/liberation-sans-fonts/LiberationSans-Bold.ttf',
-                      '/usr/share/fonts/dejavu-sans/DejaVuSans-Bold.ttf',
-                      '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf',
-                      '/System/Library/Fonts/Helvetica.ttc', 'C:/Windows/Fonts/Arialbd.ttf'):
-        if Path(font_path).is_file():
-            brand = (project.get('name') or 'PCB viewer').upper()
-            ImageDraw.Draw(img).text((64, 52), '● ' + brand, font=ImageFont.truetype(font_path, 30),
-                                     fill=(217, 180, 95))
-            break
+    draw = ImageDraw.Draw(img)
+    for y, size, weight, colour, text in ((36, 52, 700, '#eceded', project.get('name') or 'PCB Viewer'),
+                                          (106, 26, 400, '#a3a7ad', project.get('description') or '')):
+        font = cover_font(size, weight)
+        if font and draw.textlength(text, font=font) <= W - 2 * MARGIN:
+            draw.text((MARGIN, y), text, font=font, fill=colour)
 
     out = io.BytesIO()
-    img.save(out, 'JPEG', quality=88, optimize=True, progressive=True)
+    img.save(out, 'JPEG', quality=90, optimize=True, progressive=True)
     return out.getvalue()
 
 
@@ -556,7 +568,7 @@ def referenced(files, info):
     cat = json.loads(files['boards.json'])
     man = json.loads(files['models3d/manifest.json'])
     reqs = [(f'src/{n}?v={short(files["src/" + n])}', 'javascript')
-            for n in ('main.js', 'parser.js', 'build.js', 'gallery.js', 'menus.js', 'geom.js')]
+            for n in ('main.js', 'parser.js', 'build.js', 'gallery.js', 'menus.js', 'parts.js', 'geom.js')]
     reqs.append((f'{info["vendor_dir"]}/three.module.js', 'javascript'))
     reqs.append((f'boards.json?v={info["catalog_rev"]}', 'json'))
     reqs += [(f, 'json' if f.split('?')[0].endswith('.json') else '')

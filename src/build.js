@@ -9,7 +9,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import {
   strokeContours, nestRings, ensureCCW, ensureCW, circleRing, pointInRing, ringArea, cutHoles,
-} from './geom.js?v=70';
+} from './geom.js?v=72';
 
 const num = (s) => parseFloat(s) || 0;
 const U = 0.254;
@@ -600,6 +600,17 @@ export async function buildBoard(data, opts = {}) {
     return 0;
   }
 
+  // Every bore in the board. Traces run to the centre of a pad or via, so the
+  // holes are cut out of them: the dark hole discs would not hide the rest in
+  // X-ray, nor under a net highlight.
+  const bores = [
+    ...data.holes.map(h => ({ x: h.cx, y: h.cy, r: h.r })),
+    ...data.vias.map(v => ({ x: v.x, y: v.y, r: v.rIn })),
+    ...[...data.pads, ...data.components.flatMap(c => c.pads)].filter(p => p.drill > 0.05 && p.center)
+      .map(p => ({ x: p.center.x, y: p.center.y, r: p.drill })),
+  ];
+  const drilled = (geo, nets) => geo && mergeParts([cutHoles(positionsOf(geo), bores, nets)]);
+
   /* ---- copper: tracks, pours, mask-exposed logo ---- */
   const copperTop = [...data.copperTop];
   const copperBottom = [...data.copperBottom];
@@ -667,7 +678,7 @@ export async function buildBoard(data, opts = {}) {
     const topNets = [], bottomNets = [];
     const strokeTop = strokesGeo(copperTop, 0.012, topNets, netIdOf);
     const fillOtherTop = ringsGeo(fillTopOtherGroups, 0.011, topNets, netIdOf);
-    const geo = mergeParts([positionsOf(strokeTop), positionsOf(fillOtherTop)]);
+    const geo = drilled(mergeParts([positionsOf(strokeTop), positionsOf(fillOtherTop)]), topNets);
     const m = meshFrom(geo, matCopper, 'copperTop');
     if (m) {
       attachNets(m, topNets, 'Trace');
@@ -707,7 +718,7 @@ export async function buildBoard(data, opts = {}) {
     }
     const pourTopOtherNets = [];
     const geoPourOther = mergeParts(pourTopOther.map((g, i) => positionsOf(ringsGeo([g], 0.004 + i * 0.00002, pourTopOtherNets, netIdOf))));
-    const mPourOther = meshFrom(geoPourOther, matCopperPourOther, 'poursTopOther');
+    const mPourOther = meshFrom(drilled(geoPourOther, pourTopOtherNets), matCopperPourOther, 'poursTopOther');
     if (mPourOther) {
       mPourOther.visible = visOn('Copper_Area');
       attachNets(mPourOther, pourTopOtherNets, 'Copper pour');
@@ -717,7 +728,7 @@ export async function buildBoard(data, opts = {}) {
 
     const strokeBottom = strokesGeo(copperBottom, -T - 0.012, bottomNets, netIdOf);
     const fillOtherBottom = ringsGeo(fillBottomOtherGroups, -T - 0.011, bottomNets, netIdOf);
-    const geoB = mergeParts([positionsOf(strokeBottom), positionsOf(fillOtherBottom)]);
+    const geoB = drilled(mergeParts([positionsOf(strokeBottom), positionsOf(fillOtherBottom)]), bottomNets);
     const mb = meshFrom(geoB, matCopperBottom, 'copperBottom');
     if (mb) {
       attachNets(mb, bottomNets, 'Trace');
@@ -751,7 +762,7 @@ export async function buildBoard(data, opts = {}) {
     }
     const pourBottomOtherNets = [];
     const geoPourOtherB = mergeParts(pourBottomOther.map((g, i) => positionsOf(ringsGeo([g], -T - 0.004 - i * 0.00002, pourBottomOtherNets, netIdOf))));
-    const mPourOtherB = meshFrom(geoPourOtherB, matCopperPourBottomOther, 'poursBottomOther');
+    const mPourOtherB = meshFrom(drilled(geoPourOtherB, pourBottomOtherNets), matCopperPourBottomOther, 'poursBottomOther');
     if (mPourOtherB) {
       mPourOtherB.visible = visOn('Copper_Area');
       attachNets(mPourOtherB, pourBottomOtherNets, 'Copper pour');
@@ -803,11 +814,11 @@ export async function buildBoard(data, opts = {}) {
         (isGroundNet(g.net) ? gndPours : otherPours).push({ g, pi });
       }));
       const nets = [];
-      const mTrace = meshFrom(mergeParts([
+      const mTrace = meshFrom(drilled(mergeParts([
         positionsOf(strokesGeo(rec.tracks, z + 0.004, nets, netIdOf)),
         positionsOf(ringsGeo(fillGroups, z + 0.003, nets, netIdOf)),
         positionsOf(ringsGeo(otherPours.map(o => o.g), z + 0.002, nets, netIdOf)),
-      ]), matTrace, 'innerTraces' + rec.layer);
+      ]), nets), matTrace, 'innerTraces' + rec.layer);
       // stagger pour groups by a fraction of a micron so coplanar islands
       // don't z-fight (same trick as the outer pours)
       const pourNets = [];
@@ -2104,14 +2115,6 @@ export async function buildBoard(data, opts = {}) {
     for (const p of rec.pours) for (const g of p.groups) addNet(p.net, 'pours');
   }
 
-  // every bore in the board: the highlight sits above the dark hole discs, so
-  // the holes have to be cut out of it
-  const bores = [
-    ...data.holes.map(h => ({ x: h.cx, y: h.cy, r: h.r })),
-    ...data.vias.map(v => ({ x: v.x, y: v.y, r: v.rIn })),
-    ...allPads.filter(p => p.drill > 0.05 && p.center).map(p => ({ x: p.center.x, y: p.center.y, r: p.drill })),
-  ];
-
   function setNetHighlight(name) {
     for (const m of netHiMeshes) {
       gNetHi.remove(m);
@@ -2179,10 +2182,34 @@ export async function buildBoard(data, opts = {}) {
     return totalTop + totalBottom;
   }
 
+  /* ---- selected-part marker: a frame around the footprint and body ---- */
+  const matMarker = new THREE.MeshBasicMaterial({
+    color: 0x6ab3ea, side: THREE.DoubleSide, transparent: true, depthWrite: false, toneMapped: false,
+  });
+  let marker = null;
+  function setPartMarker(comp) {
+    if (marker) { gNetHi.remove(marker); marker.geometry.dispose(); marker = null; }
+    if (!comp) return;
+    const pts = comp.pads.flatMap(p => p.poly.flat());
+    root.updateMatrixWorld(true);
+    const body = new THREE.Box3().setFromObject(comp._group);
+    if (!body.isEmpty()) for (const v of [body.min, body.max]) { const p = gNetHi.worldToLocal(v.clone()); pts.push({ x: p.x, y: p.y }); }
+    if (!pts.length) return;
+    const xs = pts.map(p => p.x), ys = pts.map(p => p.y);
+    const frame = (d) => {
+      const x0 = Math.min(...xs) - d, x1 = Math.max(...xs) + d, y0 = Math.min(...ys) - d, y1 = Math.max(...ys) + d;
+      return { pts: [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }] };
+    };
+    const z = comp.side === 'bottom' ? -T - 0.04 : 0.04;
+    marker = meshFrom(ringsGeo([{ outer: frame(0.55), holes: [frame(0.35)] }], z), matMarker, 'partMarker');
+    marker.renderOrder = 70;
+    gNetHi.add(marker);
+  }
+
   /* ---- public API ---- */
   return {
     root, center, layers, compGroups, modelStatus, placementReport,
-    netNames, netTargets, netSummary, setNetHighlight,
+    netNames, netTargets, netSummary, setNetHighlight, setPartMarker,
     /** inner copper layers with their X-ray tint, top to bottom (empty on a
      *  two-layer board) */
     innerLayers: innerLegend,
