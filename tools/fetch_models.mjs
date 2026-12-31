@@ -60,6 +60,25 @@ for (const boardPath of boardPaths) {
 }
 const selected = boardComps.filter(comp => !only.size || only.has(comp.ref) || only.has(comp.lcsc));
 const noMetaLcscs = new Set(boardComps.filter(c => !(c.modelMeta && c.modelMeta.uuid) && c.lcsc).map(c => c.lcsc));
+// Also include footprints without a model UUID from every board in the repo:
+// otherwise fetching models for a board without SW1 would migrate SW1's
+// deliberate LCSC-keyed fallback (C431541) to a UUID key and lose it.
+{
+  const visit = (dir) => {
+    let entries;
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const ent of entries) {
+      const p = path.join(dir, ent.name);
+      if (ent.isDirectory()) { if (!ent.name.startsWith('.')) visit(p); continue; }
+      if (!/\.json$/i.test(ent.name) || /^SCH/i.test(ent.name)) continue;
+      try {
+        const d = parsePCB(JSON.parse(fs.readFileSync(p, 'utf8')), ent.name);
+        for (const c of d.components) if (!(c.modelMeta && c.modelMeta.uuid) && c.lcsc) noMetaLcscs.add(c.lcsc);
+      } catch { /* ignore stray json */ }
+    }
+  };
+  visit(path.join(ROOT, 'boards'));
+}
 
 /* Migrate any older LCSC-keyed manifest entries to UUID keys, except a
  * deliberate LCSC fallback for footprints stored without a 3D model. */

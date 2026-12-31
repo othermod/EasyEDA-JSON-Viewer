@@ -9,7 +9,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import {
   strokeContours, nestRings, ensureCCW, ensureCW, circleRing, pointInRing, ringArea, cutHoles,
-} from './geom.js?v=67';
+} from './geom.js?v=68';
 
 const num = (s) => parseFloat(s) || 0;
 const U = 0.254;
@@ -1336,7 +1336,18 @@ export async function buildBoard(data, opts = {}) {
   const modelEntry = (comp) => {
     const uuid = comp.modelMeta && comp.modelMeta.uuid;
     if (uuid && manifest[uuid] && typeof manifest[uuid] === 'object') return manifest[uuid];
-    if (comp.lcsc && manifest[comp.lcsc] && typeof manifest[comp.lcsc] === 'object') return manifest[comp.lcsc];
+    if (comp.lcsc) {
+      if (manifest[comp.lcsc] && typeof manifest[comp.lcsc] === 'object') return manifest[comp.lcsc];
+      // Footprints saved without a 3D model fall back to a model fetched for
+      // their LCSC code. It may be keyed by the model's UUID and only carry
+      // the LCSC code in its entry (e.g. C431541 for SW1).
+      if (!uuid) {
+        for (const [k, e] of Object.entries(manifest)) {
+          if (k !== '_rev' && e && typeof e === 'object' && e.lcsc === comp.lcsc &&
+              e.status === 'ok' && e.file) return e;
+        }
+      }
+    }
     return null;
   };
 
