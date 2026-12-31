@@ -9,7 +9,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import {
   strokeContours, nestRings, ensureCCW, ensureCW, circleRing, pointInRing, ringArea,
-} from './geom.js?v=64';
+} from './geom.js?v=65';
 
 const num = (s) => parseFloat(s) || 0;
 const U = 0.254;
@@ -1096,7 +1096,7 @@ export async function buildBoard(data, opts = {}) {
     if (!m || xrayPlan.some(e => e.m === m)) return;
     xrayPlan.push({
       m, opacity,
-      base: { transparent: m.transparent, opacity: m.opacity, depthWrite: m.depthWrite },
+      base: { transparent: m.transparent, opacity: m.opacity, depthWrite: m.depthWrite, alphaTest: m.alphaTest },
     });
   };
   // X-ray intent: look through the board to the far-side traces.  The
@@ -1273,6 +1273,13 @@ export async function buildBoard(data, opts = {}) {
       const tr = t > 0 || e.base.transparent;
       if (e.m.transparent !== tr) { e.m.transparent = tr; e.m.needsUpdate = true; }
       e.m.opacity = op;
+      // alphaTest compares against opacity * texture alpha; scale it with the
+      // opacity so fading a text decal doesn't discard the whole glyph once
+      // opacity drops below the fixed threshold (silk text vanished at ~80%)
+      if (e.base.alphaTest) {
+        const ratio = e.base.opacity > 0 ? op / e.base.opacity : 1;
+        e.m.alphaTest = e.base.alphaTest * ratio;
+      }
       e.m.depthWrite = t > 0 ? false : e.base.depthWrite;
     }
     for (const it of innerMats) it.m.opacity = it.baseOpacity * t;
