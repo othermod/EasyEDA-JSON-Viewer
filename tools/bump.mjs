@@ -12,7 +12,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const FILES = ['index.html', 'src/main.js', 'src/build.js', 'src/parser.js', 'src/geom.js', 'src/gallery.js'];
+const FILES = ['index.html', 'src/main.js', 'src/build.js', 'src/parser.js', 'src/geom.js', 'src/gallery.js',
+  'src/parts.js', 'src/nets.js'];
 
 const versions = new Set();
 for (const rel of FILES) {

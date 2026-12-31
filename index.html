@@ -94,9 +94,9 @@
   #panel { grid-area: panel; display: flex; flex-direction: column; min-height: 0; background: var(--bar); border-right: 1px solid var(--line); }
   .tab { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #3a3e43 transparent; }
   .tabs { display: flex; flex: none; margin: 10px 12px; }
-  .tabs button { flex: 1; }
+  .tabs.segment button { flex: auto; gap: 4px; padding: 0 4px; }
   .tabs button.active { background: #3a3e43; }
-  #part-count { font-weight: 400; color: var(--dim); }
+  .tabs button span { font-size: 12px; font-weight: 400; color: var(--dim); }
   #tab-display section { padding: 14px 16px 16px; border-bottom: 1px solid var(--line); }
   #tab-display section:last-child { border-bottom: 0; }
   #tab-display h2 { font-size: 13px; font-weight: 700; margin-bottom: 8px; }
@@ -113,23 +113,22 @@
   .layer input:not(:checked) ~ .off { display: block; }
   .layer:has(:focus-visible), .btn:has(:focus-visible), .swatch:has(:focus-visible) { outline: 2px solid var(--blue-text); outline-offset: 2px; }
 
-  /* ---------------- parts list ---------------- */
-  #tab-parts { padding: 0 8px 12px; }
-  #part-search {
+  /* ---------------- parts and nets lists ---------------- */
+  :is(#tab-parts, #tab-nets) { padding: 0 8px 12px; }
+  .tab input[type=search] {
     position: sticky; top: 0; z-index: 2; display: block; width: calc(100% - 8px); height: 34px; margin: 0 4px 4px; padding: 0 10px;
     border: 1px solid #3a3e43; border-radius: 4px; background: var(--raised); font: inherit; color: var(--text); color-scheme: dark;
   }
-  #part-search::placeholder { color: var(--dim); }
-  #part-search:focus-visible { outline-offset: -1px; }
-  #part-list h3 { padding: 12px 8px 4px; font-size: 13px; font-weight: 700; }
-  #part-list h3 span { font-weight: 400; color: var(--dim); }
-  #part-list button { display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; gap: 8px; width: 100%; height: 28px; padding: 0 8px; font-weight: 400; text-align: left; }
-  #part-list button > * { overflow: hidden; text-overflow: ellipsis; }
-  #part-list b { font-weight: 600; color: var(--text); }
-  #part-list small { font-size: 12px; }
-  #part-list button[aria-current] { background: rgba(31,123,179,0.35); color: var(--text); }
-  #part-list button:focus-visible { outline-offset: -2px; }
-  #part-empty { padding: 16px 8px; color: var(--dim); }
+  .tab input[type=search]::placeholder { color: var(--dim); }
+  .tab input[type=search]:focus-visible { outline-offset: -1px; }
+  :is(#part-list, #net-list) button { display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; gap: 8px; width: 100%; height: 28px; padding: 0 8px; font-weight: 400; text-align: left; }
+  :is(#part-list, #net-list) button > * { overflow: hidden; text-overflow: ellipsis; }
+  :is(#part-list, #net-list) b { font-weight: 600; color: var(--text); }
+  :is(#part-list, #net-list) small { font-size: 12px; }
+  :is(#part-list, #net-list) button[aria-current] { background: rgba(31,123,179,0.35); color: var(--text); }
+  :is(#part-list, #net-list) button:focus-visible { outline-offset: -2px; }
+  :is(#part-empty, #net-empty) { padding: 16px 8px; color: var(--dim); }
+  #net-list button { grid-template-columns: minmax(0, 1fr) auto; }
 
   .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 32px; }
   .row > :first-child { color: var(--dim); }
@@ -300,8 +299,8 @@
     #viewbar button, #viewbar .btn { padding: 0 9px; }
     #btn-zoom-in, #btn-zoom-out, [data-preset="edge"], [data-preset="corner"] { display: none; }
     #board-menu { position: fixed; top: calc(var(--bar-h) + 6px); left: 10px; width: calc(100vw - 20px); }
-    /* the parts list and the board share the screen: keep the card small */
-    body:not(.panel-closed) #info-card :is(dl, #card-focus) { display: none; }
+    /* the side panel and the board share the screen: keep the card small */
+    body:not(.panel-closed) .card :is(dl, #card-focus) { display: none; }
     .card { top: auto; bottom: 10px; left: 10px; right: 10px; width: auto; }
     .g-wrap { width: calc(100% - 32px); }
     dialog .cols { grid-template-columns: 1fr; }
@@ -377,6 +376,7 @@
   <div class="tabs segment" role="tablist">
     <button id="btn-tab-display" class="active" role="tab" aria-selected="true" aria-controls="tab-display">Display</button>
     <button id="btn-tab-parts" role="tab" aria-selected="false" aria-controls="tab-parts" title="Find a part (P)">Parts <span id="part-count"></span></button>
+    <button id="btn-tab-nets" role="tab" aria-selected="false" aria-controls="tab-nets" title="Find a net (N)">Nets <span id="net-count"></span></button>
   </div>
   <div id="tab-display" class="tab" role="tabpanel" aria-labelledby="btn-tab-display">
   <section>
@@ -416,6 +416,11 @@
     <div id="part-list"></div>
     <p id="part-empty" hidden>No parts match.</p>
   </div>
+  <div id="tab-nets" class="tab" role="tabpanel" aria-labelledby="btn-tab-nets" hidden>
+    <input type="search" id="net-search" placeholder="Find a net" aria-label="Find a net by name" autocomplete="off" spellcheck="false">
+    <div id="net-list"></div>
+    <p id="net-empty" hidden>No nets match.</p>
+  </div>
 </aside>
 
 <main id="stage">
@@ -430,7 +435,7 @@
   <div id="net-card" class="card" hidden>
     <button class="close square" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
     <h2 id="net-card-name"></h2>
-    <p>Everything on this net is highlighted.</p>
+    <p id="net-card-sides"></p>
     <dl id="net-card-facts"></dl>
   </div>
 </main>
@@ -510,6 +515,7 @@
         <dt>X-ray on or off</dt><dd><kbd>X</kbd></dd>
         <dt>Side panel</dt><dd><kbd>L</kbd></dd>
         <dt>Find a part</dt><dd><kbd>P</kbd></dd>
+        <dt>Find a net</dt><dd><kbd>N</kbd></dd>
         <dt>All boards</dt><dd><kbd>B</kbd></dd>
         <dt>Save image</dt><dd><kbd>S</kbd></dd>
         <dt>Hide everything but the board</dt><dd><kbd>H</kbd></dd>
@@ -528,6 +534,6 @@
   }
 }
 </script>
-<script type="module" src="./src/main.js?v=72"></script>
+<script type="module" src="./src/main.js?v=76"></script>
 </body>
 </html>

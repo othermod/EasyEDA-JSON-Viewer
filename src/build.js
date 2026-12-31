@@ -9,7 +9,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import {
   strokeContours, nestRings, ensureCCW, ensureCW, circleRing, pointInRing, ringArea, cutHoles,
-} from './geom.js?v=72';
+} from './geom.js?v=76';
 
 const num = (s) => parseFloat(s) || 0;
 const U = 0.254;
@@ -2182,6 +2182,16 @@ export async function buildBoard(data, opts = {}) {
     return totalTop + totalBottom;
   }
 
+  /** World-space box of the highlighted net and the faces it is on. */
+  function netBounds() {
+    if (!netHiMeshes.length) return null;
+    root.updateMatrixWorld(true);
+    const box = new THREE.Box3();
+    for (const m of netHiMeshes) box.expandByObject(m);
+    const on = (name) => netHiMeshes.some(m => m.name === name);
+    return { box, top: on('netHighlightTop'), bottom: on('netHighlightBottom') };
+  }
+
   /* ---- selected-part marker: a frame around the footprint and body ---- */
   const matMarker = new THREE.MeshBasicMaterial({
     color: 0x6ab3ea, side: THREE.DoubleSide, transparent: true, depthWrite: false, toneMapped: false,
@@ -2209,7 +2219,7 @@ export async function buildBoard(data, opts = {}) {
   /* ---- public API ---- */
   return {
     root, center, layers, compGroups, modelStatus, placementReport,
-    netNames, netTargets, netSummary, setNetHighlight, setPartMarker,
+    netNames, netTargets, netSummary, setNetHighlight, netBounds, setPartMarker,
     /** inner copper layers with their X-ray tint, top to bottom (empty on a
      *  two-layer board) */
     innerLayers: innerLegend,

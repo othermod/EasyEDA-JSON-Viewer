@@ -568,7 +568,7 @@ def referenced(files, info):
     cat = json.loads(files['boards.json'])
     man = json.loads(files['models3d/manifest.json'])
     reqs = [(f'src/{n}?v={short(files["src/" + n])}', 'javascript')
-            for n in ('main.js', 'parser.js', 'build.js', 'gallery.js', 'menus.js', 'parts.js', 'geom.js')]
+            for n in ('main.js', 'parser.js', 'build.js', 'gallery.js', 'menus.js', 'list.js', 'parts.js', 'nets.js', 'geom.js')]
     reqs.append((f'{info["vendor_dir"]}/three.module.js', 'javascript'))
     reqs.append((f'boards.json?v={info["catalog_rev"]}', 'json'))
     reqs += [(f, 'json' if f.split('?')[0].endswith('.json') else '')

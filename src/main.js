@@ -9,11 +9,12 @@
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { parsePCB } from './parser.js?v=72';
-import { buildBoard, BOARD_THEMES, COPPER_FINISHES } from './build.js?v=72';
-import { loadCatalog, createGallery, viewableVersions, boardUrl } from './gallery.js?v=72';
-import { wireMenu, openMenu, fillFilesMenu } from './menus.js?v=72';
-import { createPartList } from './parts.js?v=72';
+import { parsePCB } from './parser.js?v=76';
+import { buildBoard, BOARD_THEMES, COPPER_FINISHES } from './build.js?v=76';
+import { loadCatalog, createGallery, viewableVersions, boardUrl } from './gallery.js?v=76';
+import { wireMenu, openMenu, fillFilesMenu } from './menus.js?v=76';
+import { createPartList } from './parts.js?v=76';
+import { createNetList } from './nets.js?v=76';
 
 /* ---------------- DOM ---------------- */
 const $ = (id) => document.getElementById(id);
@@ -527,6 +528,39 @@ const fmtMB = (bytes) => (bytes / 1048576).toFixed(bytes > 10 * 1048576 ? 0 : 1)
 const hideLoading = () => elLoading.classList.remove('show');
 
 /** `frac` in 0..1 shows a progress bar; null shows an indeterminate one. */
+/** Zoom to fit the highlighted net, turning the board over when all of it is
+ *  on the other side. */
+function focusNet() {
+  const bounds = boardApi?.netBounds();
+  if (!bounds) return;
+  const { box, top, bottom } = bounds;
+  const c = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3());
+  // on wide screens the net's card covers the right-hand side: fit beside it
+  const covered = window.matchMedia('(max-width: 860px)').matches ? 0 : 290 / viewW;
+  const w = Math.max(size.x, 24) * 1.25 / (1 - covered), h = Math.max(size.z, 24) * 1.25;
+  if (viewMode === '2d') {
+    if (!(twoDSide === 'back' ? bottom : top)) twoDSide = top ? 'front' : 'back';
+    updatePresetButtons(twoDSide);
+    updateOrthoFrustum();
+    tween = null;
+    const zoom = Math.min((camera2d.right * 2) / w, (camera2d.top * 2) / h);
+    camera2d.zoom = Math.max(controls2d.minZoom, Math.min(controls2d.maxZoom, zoom));
+    const shift = camera2d.right * covered / camera2d.zoom;
+    place2DCamera(c.x + (twoDSide === 'back' ? -shift : shift), c.z);
+    return;
+  }
+  const dir = camera3d.position.clone().sub(controls3d.target).normalize();
+  const below = dir.y < 0 ? bottom : !top;
+  dir.y = Math.max(0.6, Math.abs(dir.y)) * (below ? -1 : 1);
+  dir.normalize();
+  updatePresetButtons(null);
+  const tan = Math.tan(THREE.MathUtils.degToRad(camera3d.fov / 2));
+  const radius = Math.hypot(w, h) / 2;
+  const dist = Math.min(controls3d.maxDistance, radius / (tan * Math.min(1, camera3d.aspect)));
+  const tgt = new THREE.Vector3(c.x, 0, c.z);
+  flyTo(tgt.clone().add(dir.multiplyScalar(dist)), tgt, 800);
+}
+
 function showLoading(label, sub = '', frac = null) {
   elLoading.classList.add('show');
   elLoadLabel.textContent = label;
@@ -651,7 +685,7 @@ async function loadJsonText(text, name, entry = null, version = null) {
     if (viewMode === '2d') fit2D('front'); else apply3DPreset('iso', true);
     updateStats(data);
     partList.setParts(data.components);
-    $('part-count').textContent = data.components.length;
+    netList.setNets(boardApi.netSummary);
     gallery?.markCurrent(entry, version);
     updateBoardBar();
     document.title = [entry?.title || fileNameLabel(name), version?.version].filter(Boolean).join(' ') + ' · ' + siteName();
@@ -949,6 +983,7 @@ function clearNet() {
   if (!selectedNet) { elNetCard.hidden = true; return; }
   selectedNet = null;
   boardApi?.setNetHighlight(null);
+  netList.setCurrent(null);
   elNetCard.hidden = true;
 }
 
@@ -957,8 +992,12 @@ function selectNet(name) {
   deselect();
   selectedNet = name;
   boardApi.setNetHighlight(name);
+  netList.setCurrent(name);
   const s = boardApi.netSummary?.[name] || {};
   $('net-card-name').textContent = name;
+  const { top, bottom } = boardApi.netBounds() || {};
+  $('net-card-sides').textContent = top && bottom ? 'Pink is on the front, green is on the back. Use X-ray to see both.'
+    : bottom ? 'All on the back.' : 'All on the front.';
   fillFacts($('net-card-facts'), [['Pads', s.pads], ['Tracks', s.tracks], ['Vias', s.vias], ['Pours', s.pours]]
     .filter(([, n]) => n).map(([k, n]) => [k, String(n)]));
   elNetCard.hidden = false;
@@ -1273,16 +1312,24 @@ function updateBoardBar() {
   if (currentEntry?.store) $('btn-buy').href = currentEntry.store;
 }
 
-/** Side panel tabs: 'display' (layers, colours…) or 'parts'. */
+/** Side panel tabs: 'display' (layers, colours…), 'parts' or 'nets'. */
 function showTab(name) {
-  for (const tab of ['display', 'parts']) {
+  for (const tab of ['display', 'parts', 'nets']) {
     $('tab-' + tab).hidden = tab !== name;
     $('btn-tab-' + tab).classList.toggle('active', tab === name);
     $('btn-tab-' + tab).setAttribute('aria-selected', String(tab === name));
   }
 }
 
-const partList = createPartList({ onPick: (comp) => { selectComp(comp); focusComp(comp); } });
+/** Open the side panel on a list, ready to search. */
+function searchTab(tab, search) {
+  togglePanel(true);
+  showTab(tab);
+  $(search).focus();
+}
+
+const partList = createPartList((comp) => { selectComp(comp); focusComp(comp); });
+const netList = createNetList((name) => { selectNet(name); focusNet(); });
 
 function togglePanel(open = document.body.classList.contains('panel-closed')) {
   document.body.classList.toggle('panel-closed', !open);
@@ -1315,6 +1362,7 @@ function wireUI() {
   $('btn-panel').addEventListener('click', () => togglePanel());
   $('btn-tab-display').addEventListener('click', () => showTab('display'));
   $('btn-tab-parts').addEventListener('click', () => showTab('parts'));
+  $('btn-tab-nets').addEventListener('click', () => showTab('nets'));
   togglePanel(!window.matchMedia('(max-width: 860px)').matches);
   $('btn-zoom-in').addEventListener('click', () => zoomBy(1.4));
   $('btn-zoom-out').addEventListener('click', () => zoomBy(1 / 1.4));
@@ -1384,7 +1432,8 @@ function wireUI() {
     if (k === 'b') toggleGallery();
     else if (k === 'h') { document.body.classList.toggle('ui-hidden'); resize(); }
     else if (k === 'l') togglePanel();
-    else if (k === 'p') { e.preventDefault(); togglePanel(true); showTab('parts'); $('part-search').focus(); }
+    else if (k === 'p') { e.preventDefault(); searchTab('parts', 'part-search'); }
+    else if (k === 'n') { e.preventDefault(); searchTab('nets', 'net-search'); }
     else if (k === '+' || k === '=') zoomBy(1.4);
     else if (k === '-') zoomBy(1 / 1.4);
     else if (k === 'm') setViewMode(viewMode === '2d' ? '3d' : '2d');
