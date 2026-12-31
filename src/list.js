@@ -58,7 +58,9 @@ export function createList(id, onPick) {
       const row = rows.get(item)?.row;
       if (!row) return;
       row.setAttribute('aria-current', 'true');
-      row.scrollIntoView({ block: 'nearest' });
+      // bring it to the middle, unless it is already in view
+      const r = row.getBoundingClientRect(), box = list.getBoundingClientRect();
+      if (r.top < box.top || r.bottom > box.bottom) row.scrollIntoView({ block: 'center' });
     },
   };
 }

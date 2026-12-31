@@ -9,7 +9,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import {
   strokeContours, nestRings, ensureCCW, ensureCW, circleRing, pointInRing, ringArea, cutHoles,
-} from './geom.js?v=76';
+} from './geom.js?v=80';
 
 const num = (s) => parseFloat(s) || 0;
 const U = 0.254;
@@ -2108,11 +2108,11 @@ export async function buildBoard(data, opts = {}) {
   for (const s of copperTop) addNet(s.net, 'tracks');
   for (const s of copperBottom) addNet(s.net, 'tracks');
   for (const v of data.vias) addNet(v.net, 'vias');
-  for (const g of poursTop) addNet(g.net, 'pours');
-  for (const g of poursBottom) addNet(g.net, 'pours');
+  // ground pours are left out: they are not part of the highlight either
+  for (const g of [...poursTop, ...poursBottom]) if (!isGroundNet(g.net)) addNet(g.net, 'pours');
   for (const rec of data.innerCopper || []) {
     for (const s of rec.tracks) addNet(s.net, 'tracks');
-    for (const p of rec.pours) for (const g of p.groups) addNet(p.net, 'pours');
+    for (const p of rec.pours) if (!isGroundNet(p.net)) for (const g of p.groups) addNet(p.net, 'pours');
   }
 
   function setNetHighlight(name) {
@@ -2127,6 +2127,7 @@ export async function buildBoard(data, opts = {}) {
     const topChunks = [], bottomChunks = [];
     let totalTop = 0, totalBottom = 0;
     for (const m of netTargets) {
+      if (m.userData.netPickable === false) continue;   // ground pours would cover the whole board
       const tn = m.userData.triNet;
       const posAttr = m.geometry && m.geometry.attributes.position;
       if (!tn || !posAttr) continue;

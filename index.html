@@ -114,11 +114,12 @@
   .layer:has(:focus-visible), .btn:has(:focus-visible), .swatch:has(:focus-visible) { outline: 2px solid var(--blue-text); outline-offset: 2px; }
 
   /* ---------------- parts and nets lists ---------------- */
-  :is(#tab-parts, #tab-nets) { padding: 0 8px 12px; }
+  :is(#tab-parts, #tab-nets) { display: flex; flex-direction: column; overflow: hidden; }
   .tab input[type=search] {
-    position: sticky; top: 0; z-index: 2; display: block; width: calc(100% - 8px); height: 34px; margin: 0 4px 4px; padding: 0 10px;
+    flex: none; height: 34px; margin: 0 12px 6px; padding: 0 10px;
     border: 1px solid #3a3e43; border-radius: 4px; background: var(--raised); font: inherit; color: var(--text); color-scheme: dark;
   }
+  :is(#part-list, #net-list) { min-height: 0; overflow-y: auto; padding: 0 8px 12px; scrollbar-width: thin; scrollbar-color: #3a3e43 transparent; }
   .tab input[type=search]::placeholder { color: var(--dim); }
   .tab input[type=search]:focus-visible { outline-offset: -1px; }
   :is(#part-list, #net-list) button { display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; gap: 8px; width: 100%; height: 28px; padding: 0 8px; font-weight: 400; text-align: left; }
@@ -128,7 +129,7 @@
   :is(#part-list, #net-list) button[aria-current] { background: rgba(31,123,179,0.35); color: var(--text); }
   :is(#part-list, #net-list) button:focus-visible { outline-offset: -2px; }
   :is(#part-empty, #net-empty) { padding: 16px 8px; color: var(--dim); }
-  #net-list button { grid-template-columns: minmax(0, 1fr) auto; }
+  #net-list button { grid-template-columns: minmax(0, 1fr); }
 
   .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 32px; }
   .row > :first-child { color: var(--dim); }
@@ -534,6 +535,6 @@
   }
 }
 </script>
-<script type="module" src="./src/main.js?v=76"></script>
+<script type="module" src="./src/main.js?v=80"></script>
 </body>
 </html>

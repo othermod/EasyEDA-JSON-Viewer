@@ -9,12 +9,12 @@
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { parsePCB } from './parser.js?v=76';
-import { buildBoard, BOARD_THEMES, COPPER_FINISHES } from './build.js?v=76';
-import { loadCatalog, createGallery, viewableVersions, boardUrl } from './gallery.js?v=76';
-import { wireMenu, openMenu, fillFilesMenu } from './menus.js?v=76';
-import { createPartList } from './parts.js?v=76';
-import { createNetList } from './nets.js?v=76';
+import { parsePCB } from './parser.js?v=80';
+import { buildBoard, BOARD_THEMES, COPPER_FINISHES } from './build.js?v=80';
+import { loadCatalog, createGallery, viewableVersions, boardUrl } from './gallery.js?v=80';
+import { wireMenu, openMenu, fillFilesMenu } from './menus.js?v=80';
+import { createPartList } from './parts.js?v=80';
+import { createNetList } from './nets.js?v=80';
 
 /* ---------------- DOM ---------------- */
 const $ = (id) => document.getElementById(id);
@@ -685,7 +685,7 @@ async function loadJsonText(text, name, entry = null, version = null) {
     if (viewMode === '2d') fit2D('front'); else apply3DPreset('iso', true);
     updateStats(data);
     partList.setParts(data.components);
-    netList.setNets(boardApi.netSummary);
+    netList.setNets(Object.keys(boardApi.netSummary));
     gallery?.markCurrent(entry, version);
     updateBoardBar();
     document.title = [entry?.title || fileNameLabel(name), version?.version].filter(Boolean).join(' ') + ' · ' + siteName();
@@ -997,8 +997,8 @@ function selectNet(name) {
   $('net-card-name').textContent = name;
   const { top, bottom } = boardApi.netBounds() || {};
   $('net-card-sides').textContent = top && bottom ? 'Pink is on the front, green is on the back. Use X-ray to see both.'
-    : bottom ? 'All on the back.' : 'All on the front.';
-  fillFacts($('net-card-facts'), [['Pads', s.pads], ['Tracks', s.tracks], ['Vias', s.vias], ['Pours', s.pours]]
+    : bottom ? 'All on the back.' : top ? 'All on the front.' : '';
+  fillFacts($('net-card-facts'), [['Tracks', s.tracks], ['Vias', s.vias], ['Pours', s.pours]]
     .filter(([, n]) => n).map(([k, n]) => [k, String(n)]));
   elNetCard.hidden = false;
 }
