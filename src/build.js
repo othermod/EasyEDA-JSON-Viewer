@@ -8,8 +8,8 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import {
-  strokeContours, nestRings, ensureCCW, ensureCW, circleRing, pointInRing, ringArea,
-} from './geom.js?v=66';
+  strokeContours, nestRings, ensureCCW, ensureCW, circleRing, pointInRing, ringArea, cutHoles,
+} from './geom.js?v=67';
 
 const num = (s) => parseFloat(s) || 0;
 const U = 0.254;
@@ -1997,6 +1997,14 @@ export async function buildBoard(data, opts = {}) {
     for (const p of rec.pours) for (const g of p.groups) addNet(p.net, 'pours');
   }
 
+  // every bore in the board: the highlight sits above the dark hole discs, so
+  // the holes have to be cut out of it
+  const bores = [
+    ...data.holes.map(h => ({ x: h.cx, y: h.cy, r: h.r })),
+    ...data.vias.map(v => ({ x: v.x, y: v.y, r: v.rIn })),
+    ...allPads.filter(p => p.drill > 0.05 && p.center).map(p => ({ x: p.center.x, y: p.center.y, r: p.drill })),
+  ];
+
   function setNetHighlight(name) {
     for (const m of netHiMeshes) {
       gNetHi.remove(m);
@@ -2045,9 +2053,10 @@ export async function buildBoard(data, opts = {}) {
     }
     const makeHi = (chunks, total, nm, mat) => {
       if (!chunks.length) return;
-      const arr = new Float32Array(total * 9);
+      let arr = new Float32Array(total * 9);
       let o = 0;
       for (const c of chunks) { arr.set(c, o); o += c.length; }
+      arr = cutHoles(arr, bores);
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.BufferAttribute(arr, 3));
       const mesh = new THREE.Mesh(geo, mat);

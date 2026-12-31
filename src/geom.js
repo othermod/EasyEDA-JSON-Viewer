@@ -338,6 +338,57 @@ export function circleRing(cx, cy, r, seg = 48) {
   return pts;
 }
 
+/** Does the circle touch a convex polygon of [x, y, z] points? */
+function circleTouches(poly, { x, y, r }) {
+  let pos = false, neg = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [ax, ay] = poly[j], dx = poly[i][0] - ax, dy = poly[i][1] - ay;
+    const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
+    if (Math.hypot(ax + t * dx - x, ay + t * dy - y) < r) return true;
+    if (dx * (y - ay) - dy * (x - ax) > 0) pos = true; else neg = true;
+  }
+  return pos !== neg;   // centre inside
+}
+
+/** Convex polygon minus a convex counter-clockwise ring, as convex pieces. */
+function subtractRing(poly, ring) {
+  const pieces = [];
+  for (let i = 0; i < ring.length && poly.length > 2; i++) {
+    const a = ring[i], b = ring[(i + 1) % ring.length];
+    const side = (p) => (b.x - a.x) * (p[1] - a.y) - (b.y - a.y) * (p[0] - a.x);
+    const inside = [], outside = [];
+    for (let j = 0; j < poly.length; j++) {
+      const p = poly[j], q = poly[(j + 1) % poly.length], sp = side(p), sq = side(q);
+      (sp >= 0 ? inside : outside).push(p);
+      if ((sp >= 0) !== (sq >= 0)) {
+        const t = sp / (sp - sq), m = p.map((v, k) => v + (q[k] - v) * t);
+        inside.push(m);
+        outside.push(m);
+      }
+    }
+    if (outside.length > 2) pieces.push(outside);
+    poly = inside;
+  }
+  return pieces;
+}
+
+/** Cut round holes [{ x, y, r }] out of flat triangles (xyz triples). */
+export function cutHoles(tris, holes) {
+  const rings = holes.map((h) => circleRing(h.x, h.y, h.r, 24));
+  const out = [];
+  for (let i = 0; i < tris.length; i += 9) {
+    let pieces = [[0, 3, 6].map((k) => [tris[i + k], tris[i + k + 1], tris[i + k + 2]])];
+    const xs = pieces[0].map((p) => p[0]), ys = pieces[0].map((p) => p[1]);
+    const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+    holes.forEach((h, n) => {
+      if (h.x + h.r < x0 || h.x - h.r > x1 || h.y + h.r < y0 || h.y - h.r > y1) return;
+      pieces = pieces.flatMap((p) => (circleTouches(p, h) ? subtractRing(p, rings[n]) : [p]));
+    });
+    for (const p of pieces) for (let k = 2; k < p.length; k++) out.push(...p[0], ...p[k - 1], ...p[k]);
+  }
+  return new Float32Array(out);
+}
+
 /* ---------------- stroke triangulation ---------------- */
 
 /** Build a triangle soup (positions Float32Array) for polylines drawn with
