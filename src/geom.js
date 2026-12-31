@@ -269,6 +269,21 @@ export function bboxOfRings(rings) {
   return { minX, minY, maxX, maxY, w: maxX - minX, h: maxY - minY };
 }
 
+/** True when ring `inner` sits inside `outer`. Test several of the ring's
+ *  own vertices: a concave ring's centroid can fall outside it, and a long
+ *  clearance slot's centroid can coincidentally land inside a neighbouring
+ *  slot, which used to misclassify one hole as an island of copper. */
+function ringInside(outer, inner) {
+  const n = inner.length;
+  const step = Math.max(1, Math.floor(n / 16));
+  let inside = 0, count = 0;
+  for (let k = 0; k < n; k += step) {
+    count++;
+    if (pointInRing(inner[k], outer)) inside++;
+  }
+  return inside * 2 > count;
+}
+
 /** Group flat rings into {outer, holes[]} structures by geometric containment. */
 export function nestRings(rings) {
   // rings: [{pts, closed?}] — keep only rings with >=3 points
@@ -277,13 +292,12 @@ export function nestRings(rings) {
   const depth = new Array(rs.length).fill(0);
   const parent = new Array(rs.length).fill(-1);
   for (let i = 0; i < rs.length; i++) {
-    const c = ringCentroid(rs[i].pts);
     for (let j = 0; j < rs.length; j++) {
       if (i === j) continue;
       // a parent encloses the ring and is strictly larger (or equal area
       // duplicate rings are ignored); checking only smaller rings inverted
       // the hierarchy and turned every nested hole into an island
-      if (rs[j].area >= rs[i].area && pointInRing(c, rs[j].pts)) {
+      if (rs[j].area >= rs[i].area && ringInside(rs[j].pts, rs[i].pts)) {
         if (parent[i] === -1 || rs[j].area < rs[parent[i]].area) { parent[i] = j; }
       }
     }
@@ -305,7 +319,7 @@ export function nestRings(rings) {
       if (!outers.some(o => o.holes.includes(rs[i]))) {
         // fallback: attach to smallest containing outer
         let best = null;
-        for (const o of outers) if (pointInRing(ringCentroid(rs[i].pts), o.outer.pts)) {
+        for (const o of outers) if (ringInside(o.outer.pts, rs[i].pts)) {
           if (!best || o.outer.area < best.outer.area) best = o;
         }
         if (best) best.holes.push(rs[i]); else outers.push({ outer: rs[i], holes: [] });

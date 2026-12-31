@@ -9,10 +9,10 @@
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { parsePCB } from './parser.js?v=62';
-import { buildBoard, BOARD_THEMES, COPPER_FINISHES } from './build.js?v=62';
-import { loadCatalog, createGallery, viewableVersions, boardUrl } from './gallery.js?v=62';
-import { wireMenu, openMenu, fillFilesMenu } from './menus.js?v=62';
+import { parsePCB } from './parser.js?v=63';
+import { buildBoard, BOARD_THEMES, COPPER_FINISHES } from './build.js?v=63';
+import { loadCatalog, createGallery, viewableVersions, boardUrl } from './gallery.js?v=63';
+import { wireMenu, openMenu, fillFilesMenu } from './menus.js?v=63';
 
 /* ---------------- DOM ---------------- */
 const $ = (id) => document.getElementById(id);
