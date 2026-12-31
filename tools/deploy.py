@@ -284,7 +284,7 @@ def stage(cfg):
         if not (ROOT / src).is_file():
             warn(f'model {src} is in the manifest but missing — skipped')
             continue
-        e = {k: entry[k] for k in ('file', 'format', 'bbox_mm', 'up_axis', 'scale', 'seat_z', 'status', 'part', 'bytes')
+        e = {k: entry[k] for k in ('file', 'format', 'bbox_mm', 'up_axis', 'scale', 'seat_z', 'status', 'part', 'bytes', 'lcsc')
              if k in entry}
         e['rev'] = put(src, read(src))
         staged[code] = e

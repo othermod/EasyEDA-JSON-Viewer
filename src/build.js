@@ -9,7 +9,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import {
   strokeContours, nestRings, ensureCCW, ensureCW, circleRing, pointInRing, ringArea, cutHoles,
-} from './geom.js?v=68';
+} from './geom.js?v=70';
 
 const num = (s) => parseFloat(s) || 0;
 const U = 0.254;
@@ -53,6 +53,7 @@ let modelRev = '';
 const gltfCache = new Map();   // file → Promise<gltf>
 const seatCache = new Map();   // file → detected seat plane
 const regCache = new Map();    // file:scale → registration silhouette
+const pegCache = new Map();    // file:scale → below-board peg / pin cluster centres
 
 /* gltfpack output stores quantized integer attributes with the dequantizing
  * scale/translation on the node (plus a vertex index).  Convert once on load
@@ -116,6 +117,55 @@ function normalizeModel(root) {
     g.computeBoundingBox();
     g.computeBoundingSphere();
   });
+}
+
+/** Centre points of features that protrude below the model's seating plane
+ *  (pegs, posts, through-hole pins). Used to anchor fallback placements to
+ *  matching board drill holes when the footprint has no stored 3D outline. */
+function collectModelPegs(root, s, seatZ) {
+  root.updateMatrixWorld(true);
+  const invRoot = new THREE.Matrix4().copy(root.matrixWorld).invert();
+  const tmpM = new THREE.Matrix4();
+  const v = new THREE.Vector3();
+  const cell = 0.25;
+  const cells = new Map();
+  const zCut = seatZ * s - 0.12;
+  root.traverse((o) => {
+    if (!o.isMesh || !o.geometry) return;
+    const pos = o.geometry.attributes.position;
+    if (!pos) return;
+    tmpM.multiplyMatrices(invRoot, o.matrixWorld);
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i).applyMatrix4(tmpM);
+      const x = v.x * s, y = v.y * s, z = v.z * s;
+      if (z >= zCut) continue;
+      const cx = Math.floor(x / cell), cy = Math.floor(y / cell);
+      const key = cx + ',' + cy;
+      let c = cells.get(key);
+      if (!c) { c = { minX: x, maxX: x, minY: y, maxY: y }; cells.set(key, c); }
+      if (x < c.minX) c.minX = x; if (x > c.maxX) c.maxX = x;
+      if (y < c.minY) c.minY = y; if (y > c.maxY) c.maxY = y;
+    }
+  });
+  const seen = new Set(), out = [];
+  for (const start of cells.keys()) {
+    if (seen.has(start)) continue;
+    const stack = [start]; seen.add(start);
+    let mnX = Infinity, mxX = -Infinity, mnY = Infinity, myY = -Infinity, n = 0;
+    while (stack.length) {
+      const key = stack.pop(), c = cells.get(key);
+      mnX = Math.min(mnX, c.minX); mxX = Math.max(mxX, c.maxX);
+      mnY = Math.min(mnY, c.minY); myY = Math.max(myY, c.maxY);
+      n++;
+      const [cx, cy] = key.split(',').map(Number);
+      for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
+        const nk = (cx + dx) + ',' + (cy + dy);
+        if (cells.has(nk) && !seen.has(nk)) { seen.add(nk); stack.push(nk); }
+      }
+    }
+    if (n >= 2) out.push({ x: (mnX + mxX) / 2, y: (mnY + myY) / 2 });
+  }
+  return out;
 }
 
 let activeLoads = 0;
@@ -1827,7 +1877,7 @@ export async function buildBoard(data, opts = {}) {
       const reg = regCache.get(regKey);
       const O = { x: ox, y: oy };
       const mirror = bottom ? -1 : 1;
-      let yawDegFinal = 0, regMethod = 'fallback', regScore = 0, tied = 0;
+      let yawDegFinal = 0, regMethod = 'fallback', regScore = 0, tied = 0, holeAligned = false;
       if (reg) {
         let outlineRes = null;
         const outlineMask = buildOutlineMask(comp, O, reg.scale);
@@ -1898,6 +1948,52 @@ export async function buildBoard(data, opts = {}) {
       const offY = sYaw * mcx + cYaw * mcy;
       model.position.set(ox - offX, oy - offY, 0);
       model.rotation.set(0, 0, yawRad);
+      // Footprints without a stored 3D outline fall back to the footprint's
+      // rotation and bbox-centre anchoring, which can miss the footprint's
+      // origin (e.g. SW1: footprint body/pegs are offset from its origin).
+      // If the model has pegs/pins below its seating plane that match the
+      // footprint's drill holes, shift it so those features line up.
+      if (regMethod === 'footprint-rot' && det && !holeAligned) {
+        const pegKey = entry.file + ':' + s + ':' + String(det.z0 ?? 0);
+        if (!pegCache.has(pegKey)) pegCache.set(pegKey, collectModelPegs(gltf.scene, s, det.z0 ?? 0));
+        const pegs = pegCache.get(pegKey);
+        const fp = footprintBBox(comp);
+        if (fp && pegs.length >= 2) {
+          const holes = data.holes.filter(h =>
+            h.cx > fp.x0 - 0.3 && h.cx < fp.x1 + 0.3 &&
+            h.cy > fp.y0 - 0.3 && h.cy < fp.y1 + 0.3);
+          if (holes.length === pegs.length) {
+            const cosY = Math.cos(yawRad), sinY = Math.sin(yawRad);
+            const mxScale = bottom ? -s : s;
+            const cur = pegs.map(p => {
+              const px = mxScale * p.x, py = s * p.y;
+              return { x: cosY * px - sinY * py + model.position.x,
+                       y: sinY * px + cosY * py + model.position.y };
+            });
+            const avg = (arr, get) => arr.reduce((sum, o) => sum + get(o), 0) / arr.length;
+            const dx = avg(holes, h => h.cx) - avg(cur, p => p.x);
+            const dy = avg(holes, h => h.cy) - avg(cur, p => p.y);
+            const used = new Set();
+            let fits = true;
+            for (const p of cur) {
+              let best = -1, bestD = 0.35;
+              for (let j = 0; j < holes.length; j++) {
+                if (used.has(j)) continue;
+                const d = Math.hypot(p.x + dx - holes[j].cx, p.y + dy - holes[j].cy);
+                if (d < bestD) { bestD = d; best = j; }
+              }
+              if (best < 0) { fits = false; break; }
+              used.add(best);
+            }
+            if (fits) {
+              model.position.x += dx;
+              model.position.y += dy;
+              holeAligned = true;
+              comp._reg.holeAligned = true;
+            }
+          }
+        }
+      }
       // place the mounting plane on the board face; the rest of the model's
       // local z span is the body (away from the board) plus any pins/pegs
       // that are allowed to pass through the board
