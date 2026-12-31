@@ -8,6 +8,7 @@ content-hashed URLs so a browser can never pair new HTML with old code:
     index.html              import map and module entry carry hashes
     src/*.js                relative imports carry hashes
     vendor/three-<hash>/    only the modules actually imported
+    vendor/fonts/           the interface font
     boards.json, boards/    catalogue entries point at hashed URLs
     thumbs/                 card images referenced by the catalogue
     models3d/               manifest (ok models with a file) + those GLBs
@@ -44,6 +45,7 @@ import ssl
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -69,13 +71,14 @@ Options -Indexes
   AddType text/javascript .js
   AddType image/webp .webp
   AddType model/gltf-binary .glb
+  AddType font/woff2 .woff2
 </IfModule>
 
 <IfModule mod_headers.c>
   <FilesMatch "\\.(html|json)$">
     Header set Cache-Control "no-cache"
   </FilesMatch>
-  <FilesMatch "\\.(js|webp|jpg|png|svg|glb)$">
+  <FilesMatch "\\.(js|webp|jpg|png|svg|glb|woff2)$">
     Header set Cache-Control "public, max-age=31536000, immutable"
   </FilesMatch>
 </IfModule>
@@ -256,15 +259,18 @@ def stage(cfg):
     catalog = json.loads(read('boards.json'))
     project = catalog.get('project', {})
 
-    # board files + card images, referenced by hash
+    # board files, downloads + card images, referenced by hash
     for board in catalog.get('boards', []):
-        f = board.get('file')
-        if not f or not (ROOT / f).is_file():
-            die(f"boards.json: board {board.get('id')!r} has no file {f!r}")
-        board['file'] = f'{f}?v={put(f, read(f))}'
-        for key in ('thumb', 'thumbAlt'):
-            if board.get(key) and (ROOT / board[key]).is_file():
-                board[key] = f"{board[key]}?v={put(board[key], read(board[key]))}"
+        if not board.get('versions'):
+            die(f"boards.json: board {board.get('id')!r} has no versions — run `node tools/catalog.mjs` first")
+        for version in board['versions']:
+            for kind, f in version['files'].items():
+                if not (ROOT / f).is_file():
+                    die(f"boards.json: board {board.get('id')!r} has no file {f!r}")
+                version['files'][kind] = f'{f}?v={put(f, read(f))}'
+            for key in ('thumb', 'thumbAlt'):
+                if version.get(key) and (ROOT / version[key]).is_file():
+                    version[key] = f"{version[key]}?v={put(version[key], read(version[key]))}"
     catalog_rev = put('boards.json', (json.dumps(catalog, indent=2, ensure_ascii=False) + '\n').encode())
 
     # 3D models: every entry the viewer could use, each versioned by its own hash
@@ -320,8 +326,10 @@ def stage(cfg):
     for v in sorted(closure):
         put(f'{vendor_dir}/{v[len("vendor/three/"):]}', read(v))
 
-    # index.html: import map + entry module + site meta
+    # index.html: font, import map + entry module + site meta
     html = read('index.html').decode('utf-8')
+    font = 'vendor/fonts/open-sans.woff2'
+    html = html.replace(f'./{font}', f'./{font}?v={put(font, read(font))}')
     html, n = re.subn(r'(<script type="module" src=")\./src/main\.js(?:\?v=[^"]*)?(")',
                       rf'\g<1>./src/main.js?v={done["src/main.js"]}\g<2>', html)
     if n != 1:
@@ -332,7 +340,7 @@ def stage(cfg):
             die(f'index.html: import map entry {old} not found')
         html = html.replace(old, new)
     og_image = None
-    first = next((b['thumb'].split('?')[0] for b in catalog.get('boards', []) if b.get('thumb')), None)
+    first = next((v['thumb'].split('?')[0] for b in catalog.get('boards', []) for v in b['versions'] if v.get('thumb')), None)
     if cfg.get('url') and first:
         og_image = og_cover(files[first], project)
         if og_image:
@@ -548,11 +556,12 @@ def referenced(files, info):
     cat = json.loads(files['boards.json'])
     man = json.loads(files['models3d/manifest.json'])
     reqs = [(f'src/{n}?v={short(files["src/" + n])}', 'javascript')
-            for n in ('main.js', 'parser.js', 'build.js', 'gallery.js', 'geom.js')]
+            for n in ('main.js', 'parser.js', 'build.js', 'gallery.js', 'menus.js', 'geom.js')]
     reqs.append((f'{info["vendor_dir"]}/three.module.js', 'javascript'))
     reqs.append((f'boards.json?v={info["catalog_rev"]}', 'json'))
-    reqs += [(b['file'], 'json') for b in cat['boards']]
-    reqs += [(b[k], 'image') for b in cat['boards'] for k in ('thumb', 'thumbAlt') if b.get(k)]
+    reqs += [(f, 'json' if f.split('?')[0].endswith('.json') else '')
+             for b in cat['boards'] for v in b['versions'] for f in v['files'].values()]
+    reqs += [(v[k], 'image') for b in cat['boards'] for v in b['versions'] for k in ('thumb', 'thumbAlt') if v.get(k)]
     reqs.append((f'models3d/manifest.json?v={info["manifest_rev"]}', 'json'))
     reqs += [(f"models3d/{e['file']}?v={e['rev']}", '') for e in man.values() if isinstance(e, dict)]
     if 'og-cover.jpg' in files:
@@ -577,7 +586,7 @@ def verify(files, info, cfg, quick=False):
 
     ok = 0
     for path, kind in referenced(files, info):
-        status, headers, _ = http(base + path)
+        status, headers, _ = http(base + urllib.parse.quote(path, safe='/?=&'))
         ctype = headers.get('content-type', '')
         if status != 200 or (kind and kind not in ctype):
             problems.append(f'GET {path} → {status} {ctype or "(no content-type)"}'.rstrip())

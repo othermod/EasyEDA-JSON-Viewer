@@ -12,7 +12,7 @@ there are no placeholder blocks.
 To populate the directory:
 
 ```bash
-node tools/fetch_models.mjs boards/*.json   # fetch by the board's model UUIDs
+node tools/fetch_models.mjs boards/*/*/PCB*.json   # fetch by the board's model UUIDs
 node tools/optimize_models.mjs              # re-encode for the web (~10× smaller)
 ```
 

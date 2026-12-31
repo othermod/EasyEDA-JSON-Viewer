@@ -18,7 +18,7 @@ models and images are generated with the tools below and kept out of git.
 ./serve.sh          # → http://127.0.0.1:8017/
 ```
 
-Open the URL and drag & drop a PCB source file, click **Open…**, or use
+Open the URL and drag & drop a PCB source file, click **Open file**, or use
 `?src=<url-or-path>`. Any static server works (`python3 -m http.server`);
 `serve.py`/`serve.sh` add the `/_files` endpoint the viewer uses for
 auto-discovery when no catalogue exists. A server is required: browsers refuse
@@ -29,33 +29,65 @@ Schematic files (`SCH_*.json`) are detected and refused politely.
 ## Publish a board gallery
 
 ```
-boards/PCB_1.6_<date>.json     EasyEDA PCB exports (one file per board)
+boards/<id>/<version>/         that version's PCB_*.json and SCH_*.json exports
 boards.json                    the catalogue the landing page is built from
-thumbs/<id>-iso.webp           card images: 3D view, and top view on hover
-thumbs/<id>-top.webp
+thumbs/<id>-<version>-iso.webp card images: 3D view, and top view on hover
+thumbs/<id>-<version>-top.webp
 models3d/manifest.json         model UUID → part model (models3d/*.glb)
 ```
 
-1. **Add boards** — drop the exports into `boards/`, then
+1. **Add boards** — one folder per board, one folder per version inside it, for
+   example `boards/pspi-6/1.6/PCB_1.6_2026-12-22.json` and
+   `boards/pspi-6/1.6/SCH_1.6_2026-12-22.json`, then
 
    ```bash
    node tools/catalog.mjs            # npm run catalog
    ```
 
-   creates `boards.json` with an id per board (`PCB_Foo_2026-01-02.json` →
-   `foo`) and computed stats (size from the outline, parts, nets, pads, vias,
-   tracks, layers). Titles, subtitles, descriptions, `order` and a `link` per
-   board are yours to edit; the tool preserves them. `project` in the same file
-   sets the site name, heading and description of the landing page.
+   creates or refreshes `boards.json`. The board folder becomes its id
+   (`?board=pspi-6`, or `?board=pspi-6&version=1.5` for an older version); the
+   highest version is the default. The tool sets each version's `pcb`,
+   `schematic`, `date`, `stats` and card images, and keeps everything else, so the rest is
+   yours to write:
+
+   ```json
+   {
+     "project": {
+       "name": "othermod", "url": "https://othermod.com",
+       "heading": "Explore the boards", "description": "…",
+       "links": [{ "label": "GitHub", "url": "https://github.com/othermod" }]
+     },
+     "boards": [{
+       "id": "pspi-6", "order": 1,
+       "title": "PSPi 6", "subtitle": "Main board", "description": "…",
+       "store": "https://othermod.com/product/pspi-6-board/",
+       "versions": [{
+         "version": "1.6",
+         "files": {
+           "pcb": "boards/pspi-6/1.6/PCB_1.6_2026-12-22.json",
+           "schematic": "boards/pspi-6/1.6/SCH_1.6_2026-12-22.json"
+         },
+         "github": "https://github.com/othermod/PSPi-Version-6/tree/main/boards/pspi/1.6"
+       }]
+     }]
+   }
+   ```
+
+   `project.links` appear in the top bar, `store` is the **Buy** button and
+   `link` an optional **Project page** button. The **Files** menu in the
+   gallery and the viewer offers a version's `files` as downloads and its
+   `github` folder (Gerber, BOM, pick and place) as a link. A version without a
+   `pcb` file can be added by hand, with `"files": {}` and a `github` folder; it
+   is listed for its files only.
 
 2. **Card images** are rendered by the viewer itself, ahead of time:
 
    ```bash
    npm install && npx playwright install chromium   # once
-   npm run thumbs                    # → thumbs/<id>-iso.webp + -top.webp, links them in boards.json
+   npm run thumbs                    # → thumbs/<id>-<version>-iso.webp + -top.webp, links them in boards.json
    ```
 
-   Headless Chromium loads each board, renders a 1600 × 1000 perspective and a
+   Headless Chromium loads every version of each board, renders a 1600 × 1000 perspective and a
    top-down view with a transparent background, and the catalogue tool links
    the files. Or do it by hand: open a board and press `T` (downloads the two
    files), then rerun `node tools/catalog.mjs`. Re-run after changing the 3D
@@ -65,7 +97,7 @@ models3d/manifest.json         model UUID → part model (models3d/*.glb)
    and silkscreen; there are no placeholder bodies):
 
    ```bash
-   node tools/fetch_models.mjs boards/*.json         # download from EasyEDA
+   node tools/fetch_models.mjs boards/*/*/PCB*.json         # download from EasyEDA
    node tools/optimize_models.mjs                    # ~10× smaller, meshopt-compressed
    ```
 
@@ -113,9 +145,12 @@ all view angles.
 | `1`–`6` | view presets: Iso / Front / Edge / Side / Back / Corner (3D); only `2` Front and `5` Back exist in 2D |
 | `space` | turntable auto-rotate (3D only; Spin toggle) |
 | `H` | hide all UI (clean capture) |
-| `S` | save 2× PNG · **📷 4×** button for 4× |
+| `S` | save 2× PNG · **Save image** menu for 2× or 4× |
 | `X` | toggle between Solid and the last X-ray transparency level (same as the **X-ray** slider) |
-| `B` | board gallery: open it over the current board, or close it (`Esc` closes it too) |
+| `+` / `-` | zoom in / out |
+| `L` | show / hide the layers panel |
+| `B` | board gallery: open it, or go back to the current board (`Esc` does too) |
+| `?` | list of controls and shortcuts |
 | `T` | export the gallery card images for the current board |
 | `R` | reset view (refit current side in 2D, Iso in 3D) · `Esc` clears the selected part / net |
 | hover a trace, pad or via | tooltip with the net name and object kind |
@@ -123,16 +158,19 @@ all view angles.
 | click a part | info card (ref, value, MPN, LCSC link) + **Focus camera** |
 
 With a catalogue, the landing page is the gallery (`?board=<id>` opens a board,
-the browser back/forward buttons work, **◂ Boards** returns to it). Without
-one, the viewer auto-loads the first `PCB_*.json` it finds and behaves as a
-plain file viewer.
+the browser back/forward buttons work, **Boards** returns to it, and the board's
+name and version open menus to switch). Without one, the viewer auto-loads the
+first `PCB_*.json` it finds (or any file in `boards/`) and behaves as a plain
+file viewer. Without WebGL the gallery still works and opening a board explains
+what is missing.
 
-Bottom bar toggles: **Copper** (show/hide the copper stack — traces, pours and
-their resist coat), **Silk** (silk graphics + free board text such as title
-blocks), **Labels** (component labels only: designators and values), **Parts**,
-**Spin**; the **X-ray** transparency slider (0 % = Solid … 100 % = full X-ray),
-board colour themes, copper finish (ENIG gold / silver / bare copper) and board
-thickness (0.8–2.0 mm). Toggle states, the X-ray level, board options and the
+The side panel holds the layers: **Parts**, **Silkscreen** (silk graphics + free
+board text such as title blocks), **Part labels** (designators and values) and
+**Copper** (traces, pours and their resist coat). Below them are the **X-ray**
+slider (0 % = Solid … 100 % = full X-ray), board colour, copper finish (ENIG
+gold / silver / bare copper), board thickness (0.8–2.0 mm) and the board's
+details. The bar under the board switches 2D/3D, picks a view, spins and zooms.
+Toggle states, the X-ray level, board options and the
 2D/3D mode persist in localStorage. Front/Back 2D views are mirrored like
 physically turning the board over, so back-side silkscreen reads correctly.
 
@@ -145,8 +183,8 @@ cool cyan as the slider goes right while top-side copper keeps the finish,
 making the two layers easy to tell apart even where they cross. On a
 multilayer board the **inner layers** fade in at their real depth in the stack:
 inner traces show solid in each layer's own colour (magenta, violet, … from the
-top inner layer down) while inner planes stay faint; a legend in the control
-bar names them, and they take part in net hover/click like surface copper.
+top inner layer down) while inner planes stay faint; a legend under the
+slider names them, and they take part in net hover/click like surface copper.
 Inner copper is never shown at 0 %, where it sits inside the opaque board. Net
 hover/click works through the transparent board and still highlights the whole
 net on both sides; turn **Parts** off as well to uncover copper hidden under
@@ -179,7 +217,7 @@ Object visibility from the EasyEDA export (`objects` table in the JSON) is
 honoured at load: e.g. `Name~true~false` hides value legends, a `Prefix`
 class flag would hide designators. Each text item also carries its own display
 flag (field 12, `none` = hidden in EasyEDA); hidden designators, values and
-board texts are not drawn. The Labels switch overrides the global class flags
+board texts are not drawn. The Part labels switch overrides the global class flags
 on top of that, but never un-hides individually hidden text.
 
 ## What it renders
@@ -250,7 +288,7 @@ is still honoured as a fallback for footprints saved without a 3D model.
 `tools/fetch_models.mjs` automates the fetch:
 
 ```bash
-node tools/fetch_models.mjs boards/*.json   # missing/outdated models; --force rebuilds all
+node tools/fetch_models.mjs boards/*/*/PCB*.json   # missing/outdated models; --force rebuilds all
 node tools/optimize_models.mjs              # meshopt-compress, ~10× smaller
 ```
 
@@ -299,9 +337,11 @@ src/parser.js       EasyEDA JSON → scene data (units, layers, stitching)
 src/geom.js         SVG-path parsing, polygon nesting, stroke triangulation
 src/build.js        scene data → three.js meshes, materials, GLB loading + placement
 src/gallery.js      boards.json catalogue → landing-page gallery
+src/menus.js        dropdown menus and the Files menu
 src/main.js         app shell: routing, camera presets, picking, capture, thumbnails, UI wiring
 vendor/three/       three.js r188 + addons (local, offline)
-tools/catalog.mjs   boards/*.json → boards.json (+ stats), links card images
+vendor/fonts/       Open Sans, the interface font (OFL)
+tools/catalog.mjs   boards/<id>/<version>/ → boards.json (+ stats), links card images
 tools/thumbs.mjs    headless render of the card images (Playwright)
 tools/fetch_models.mjs, tools/optimize_models.mjs   part models
 tools/bump.mjs      bump ?v= on every module reference

@@ -1,5 +1,5 @@
 # ---- 3D part models: downloaded + optimised with the tools, never committed
-#    node tools/fetch_models.mjs boards/<board>.json  → models3d/*.glb + manifest.json
+#    node tools/fetch_models.mjs boards/*/*/PCB*.json → models3d/*.glb + manifest.json
 #    node tools/optimize_models.mjs                   → web-sized copies
 models3d/*
 !models3d/README.md

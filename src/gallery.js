@@ -3,24 +3,33 @@
  * boards.json (next to index.html) lists the boards a site publishes:
  *
  *   {
- *     "project": { "name": "…", "heading": "…", "description": "…" },
+ *     "project": {
+ *       "name": "…", "url": "https://…", "heading": "…", "description": "…",
+ *       "links": [{ "label": "GitHub", "url": "https://…" }]   // shown in the top bar
+ *     },
  *     "boards": [
  *       {
  *         "id": "pspi-6",                       // URL: ?board=pspi-6
- *         "file": "boards/PCB_1.6_2026-12-22.json",
- *         "title": "PSPi 6", "subtitle": "Main board · PCB 1.6",
- *         "description": "…",                  // one or two sentences
- *         "thumb": "thumbs/pspi-6-iso.webp",    // 3D render shown on the card
- *         "thumbAlt": "thumbs/pspi-6-top.webp", // top view shown on hover
- *         "tags": ["…"], "stats": { … }, "link": "https://…"
+ *         "title": "PSPi 6", "subtitle": "Main board",
+ *         "description": "…",                   // one or two sentences
+ *         "store": "https://…",                 // Buy button
+ *         "link": "https://…",                  // project page
+ *         "versions": [                         // newest first; URL: &version=1.5
+ *           { "version": "1.6", "date": "…", "stats": { … },
+ *             "files": { "pcb": "boards/…", "schematic": "boards/…" },
+ *             "github": "https://github.com/…",           // folder with Gerber, BOM…
+ *             "thumb": "thumbs/pspi-6-1.6-iso.webp",      // 3D render
+ *             "thumbAlt": "thumbs/pspi-6-1.6-top.webp" }  // top view, on hover
+ *         ]
  *       }
  *     ]
  *   }
  *
- * tools/catalog.mjs creates and refreshes entries + stats; the card images are
- * exported from the viewer itself (press T). Without a catalogue the viewer
- * skips the gallery and behaves as a plain file viewer.
+ * tools/catalog.mjs finds versions and their JSON files and computes stats; the card
+ * images are exported from the viewer itself (press T). Without a catalogue the
+ * viewer skips the gallery and behaves as a plain file viewer.
  */
+import { wireMenu, fillFilesMenu } from './menus.js?v=62';
 
 const $ = (id) => document.getElementById(id);
 
@@ -34,22 +43,21 @@ export async function loadCatalog(url = 'boards.json') {
     if (!r.ok) return null;
     const c = await r.json();
     if (!c || !Array.isArray(c.boards) || !c.boards.length) return null;
+    // catalogues written before versions existed: one file per board
+    for (const b of c.boards) b.versions ??= [{ ...b, version: '', files: { pcb: b.file } }];
     return c;
   } catch {
     return null;
   }
 }
 
+/** Versions the viewer can show, newest first (older ones may only have Gerbers). */
+export const viewableVersions = (board) => board.versions.filter((v) => v.files.pcb);
+
 /* Stand-in for a board that has no card image yet: a plain board outline. */
-const PLACEHOLDER = [
-  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 200" aria-hidden="true">',
-  '<path d="M40 30h190l50 40v100H40z" fill="#124a30" stroke="#2a8a57" stroke-width="2"/>',
-  '<rect x="70" y="60" width="70" height="60" rx="3" fill="#1b1d22"/>',
-  '<g fill="#d9b45f"><rect x="62" y="64" width="6" height="8"/><rect x="62" y="78" width="6" height="8"/><rect x="62" y="92" width="6" height="8"/><rect x="62" y="106" width="6" height="8"/><rect x="142" y="64" width="6" height="8"/><rect x="142" y="78" width="6" height="8"/><rect x="142" y="92" width="6" height="8"/><rect x="142" y="106" width="6" height="8"/></g>',
-  '<circle cx="250" cy="60" r="9" fill="#d9b45f"/><circle cx="250" cy="60" r="4" fill="#124a30"/>',
-  '<path d="M70 150h60M160 150h60M220 150h40" stroke="#2a8a57" stroke-width="2"/>',
-  '</svg>',
-].join('');
+const PLACEHOLDER = '<svg viewBox="0 0 320 200" fill="none" stroke="#4a4f55" stroke-width="2" aria-hidden="true">' +
+  '<path d="M20 20h230l50 45v115H20z"/><rect x="80" y="65" width="80" height="70"/><circle cx="265" cy="150" r="10"/></svg>';
+const CHEVRON = '<svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg>';
 
 function el(tag, cls, text) {
   const n = document.createElement(tag);
@@ -58,116 +66,140 @@ function el(tag, cls, text) {
   return n;
 }
 
-function image(src, alt) {
+function image(src) {
   if (!src) return null;
   const im = new Image();
+  im.loading = 'lazy';
   im.src = src;
   // decorative: the card's own text names the board
   im.alt = '';
-  im.setAttribute('aria-hidden', 'true');
-  im.title = alt;
   im.decoding = 'async';
   im.draggable = false;
   return im;
 }
 
-function chipsFor(board) {
-  const s = board.stats || {};
-  const out = [];
-  if (s.size) out.push(s.size);
-  if (s.parts != null) out.push(s.parts + (s.parts === 1 ? ' part' : ' parts'));
-  if (s.layers != null) out.push(s.layers + '-layer');
-  for (const t of board.tags || []) out.push(t);
-  return out;
+function externalLink(cls, text, url) {
+  const a = el('a', cls, text);
+  a.href = url;
+  a.target = '_blank';
+  a.rel = 'noreferrer';
+  return a;
+}
+
+function factsLine(version) {
+  if (!version.files.pcb) return 'Files only, no 3D view for this version';
+  const s = version.stats || {};
+  return [
+    s.size,
+    s.parts != null && s.parts + (s.parts === 1 ? ' part' : ' parts'),
+    s.layers != null && s.layers + (s.layers === 1 ? ' layer' : ' layers'),
+  ].filter(Boolean).join(', ');
+}
+
+function createCard(board, onOpen) {
+  const name = board.title || board.id;
+  const card = el('article', 'g-card');
+  let version = viewableVersions(board)[0] || board.versions[0];
+  let current = null;            // version open in the viewer, if it is this board
+
+  const thumb = el('div', 'g-thumb');
+
+  const head = el('div', 'g-title');
+  head.appendChild(el('h2', '', name));
+  let picker = null;
+  if (board.versions.length > 1) {
+    picker = el('select');
+    picker.setAttribute('aria-label', 'Version of ' + name);
+    for (const v of board.versions) picker.add(new Option(v.version));
+    picker.addEventListener('change', () => { version = board.versions[picker.selectedIndex]; update(); });
+    head.appendChild(picker);
+  } else if (version.version) head.appendChild(el('span', 'g-version', version.version));
+
+  const facts = el('p', 'g-facts');
+  const actions = el('div', 'g-actions');
+
+  // Plain links keep working (middle click, open in new tab); a normal
+  // click stays in the single-page app
+  const open = el('a', 'btn g-open');
+  open.addEventListener('click', (e) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+    e.preventDefault();
+    onOpen(board, { version: version.version });
+  });
+
+  const wrap = el('div', 'menu-wrap');
+  const filesBtn = el('button', '', 'Files');
+  filesBtn.setAttribute('aria-haspopup', 'true');
+  filesBtn.setAttribute('aria-label', 'Download files for ' + name);
+  filesBtn.insertAdjacentHTML('beforeend', CHEVRON);
+  const filesMenu = el('div', 'menu');
+  filesMenu.hidden = true;
+  wrap.append(filesBtn, filesMenu);
+  wireMenu(filesBtn, filesMenu);
+
+  actions.append(open, wrap);
+  if (board.link) actions.appendChild(externalLink('btn', 'Project page', board.link));
+  if (board.store) actions.appendChild(externalLink('btn g-buy', 'Buy', board.store));
+
+  function updateImages() {
+    const iso = image(version.thumb), alt = image(version.thumbAlt);
+    if (!iso) { thumb.innerHTML = PLACEHOLDER; return; }
+    iso.className = 'iso';
+    if (alt) alt.className = 'alt';
+    thumb.replaceChildren(...[iso, alt].filter(Boolean));
+  }
+
+  let shown = null;
+  function update() {
+    if (version !== shown) { shown = version; updateImages(); }
+    if (picker) picker.selectedIndex = board.versions.indexOf(version);
+    facts.textContent = factsLine(version);
+    wrap.hidden = !fillFilesMenu(filesMenu, board, version);
+    open.hidden = !version.files.pcb;
+    open.href = boardUrl(board, version.version);
+    open.textContent = version === current ? 'Back to board' : 'View board';
+    open.setAttribute('aria-label', open.textContent + ', ' + name);
+  }
+  update();
+
+  const text = board.description || board.subtitle;
+  card.append(thumb, head, ...(text ? [el('p', 'g-text', text)] : []), facts, actions);
+  return {
+    card,
+    /** `v` is the version shown in the viewer, or null when another board is. */
+    setCurrent(v) { current = v; if (v) version = v; update(); },
+  };
+}
+
+/** Address of a board; the newest version has the plain one. */
+export function boardUrl(board, version) {
+  const q = new URLSearchParams({ board: board.id });
+  if (version && version !== viewableVersions(board)[0]?.version) q.set('version', version);
+  return '?' + q;
 }
 
 /** Build the gallery DOM inside #gallery (see index.html). Returns the
- *  controller used by main.js: show(), hide(), markCurrent(id), isOpen(). */
+ *  controller used by main.js: show(), hide(), markCurrent(board, version), isOpen(). */
 export function createGallery({ catalog, onOpen, onFile }) {
   const root = $('gallery');
   const project = catalog.project || {};
-  $('g-project').textContent = project.name || 'PCB Viewer';
   $('g-heading').textContent = project.heading || 'Explore the boards';
   $('g-desc').textContent = project.description || 'Interactive 3D views of the project’s PCBs — every trace, part and net, right in your browser.';
-  if (project.url) {
-    const brand = $('g-brand');
-    brand.href = project.url;
-    brand.title = project.name;
-  }
 
-  const grid = $('g-grid');
-  grid.textContent = '';
-  const cards = new Map();
-  catalog.boards.forEach((board, i) => {
-    const card = el('a', 'g-card');
-    card.href = '?board=' + encodeURIComponent(board.id);
-    card.dataset.id = board.id;
-    card.style.setProperty('--i', String(i));
+  const cards = new Map(catalog.boards.map((b) => [b, createCard(b, onOpen)]));
+  $('g-grid').replaceChildren(...[...cards.values()].map((c) => c.card));
 
-    const thumb = el('div', 'g-thumb');
-    const iso = image(board.thumb, (board.title || board.id) + ' — 3D view');
-    const alt = image(board.thumbAlt, (board.title || board.id) + ' — top view');
-    if (iso) { iso.className = 'iso'; thumb.appendChild(iso); }
-    if (alt) { alt.className = 'alt'; thumb.appendChild(alt); }
-    if (!iso) thumb.appendChild(el('div', 'g-placeholder')).innerHTML = PLACEHOLDER;
-
-    const body = el('div', 'g-body');
-    const title = el('div', 'g-title');
-    title.appendChild(el('span', 'g-title-main', board.title || board.id));
-    if (board.subtitle) title.appendChild(el('span', 'g-sub', board.subtitle));
-    body.appendChild(title);
-    if (board.description) body.appendChild(el('p', 'g-desc', board.description));
-    const chips = el('div', 'g-chips');
-    for (const c of chipsFor(board)) chips.appendChild(el('span', 'g-chip', c));
-    body.appendChild(chips);
-    if (board.link) {
-      const more = el('a', 'g-link', 'Project page ↗');
-      more.href = board.link;
-      more.target = '_blank';
-      more.rel = 'noreferrer';
-      more.addEventListener('click', (e) => e.stopPropagation());
-      chips.appendChild(more);
-    }
-
-    const cta = el('span', 'g-cta', 'View board');
-    card.append(thumb, body, cta);
-
-    // Plain links keep working (middle click, open in new tab); a normal
-    // click stays in the single-page app
-    card.addEventListener('click', (e) => {
-      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
-      e.preventDefault();
-      onOpen(board, { push: true });
-    });
-    cards.set(board.id, card);
-    grid.appendChild(card);
-  });
-
-  const openBtn = $('g-open');
-  if (openBtn && onFile && !openBtn.dataset.wired) {
-    openBtn.dataset.wired = '1';
-    openBtn.addEventListener('click', onFile);
-  }
+  $('site-links').replaceChildren(...(project.links || []).map((l) => externalLink('btn', l.label, l.url)));
+  $('g-links').replaceChildren(...(project.links || []).map((l) => externalLink('btn', l.label, l.url)));
+  $('g-open').addEventListener('click', onFile);
 
   let open = false;
   return {
-    /** @param {{over?: boolean}} opts  `over` = shown on top of a loaded board */
-    show(opts = {}) {
-      open = true;
-      root.classList.toggle('over', !!opts.over);
-      root.classList.add('show');
-    },
-    hide() {
-      open = false;
-      root.classList.remove('show');
-    },
+    show() { open = true; root.classList.add('show'); },
+    hide() { open = false; root.classList.remove('show'); },
     isOpen: () => open,
-    markCurrent(id) {
-      for (const [bid, card] of cards) {
-        const cur = bid === id;
-        card.classList.toggle('current', cur);
-        card.querySelector('.g-cta').textContent = cur ? 'Viewing' : 'View board';
-      }
+    markCurrent(board, version) {
+      for (const [b, card] of cards) card.setCurrent(b === board ? version : null);
     },
   };
 }

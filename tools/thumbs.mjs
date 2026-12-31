@@ -1,8 +1,8 @@
 /* thumbs.mjs — render the gallery card images ahead of time.
  *
  * Loads each board from boards.json in headless Chromium (Playwright), calls
- * the viewer's own exportThumbs() and writes thumbs/<id>-iso.webp and
- * thumbs/<id>-top.webp (1600 × 1000, transparent background), then refreshes
+ * the viewer's own exportThumbs() and writes thumbs/<id>-<version>-iso.webp and
+ * -top.webp for every version (1600 × 1000, transparent background), then refreshes
  * boards.json the same way catalog.mjs does. Run it after adding or changing
  * a board, or after any change to the 3D look:
  *
@@ -68,6 +68,8 @@ if (only.length) {
   if (missing.length) console.warn(`no such board id in boards.json: ${missing.join(', ')}`);
 }
 if (!boards.length) { console.error('thumbs: nothing to do (boards.json has no boards' + (only.length ? ' matching --only' : '') + ')'); process.exit(1); }
+const jobs = boards.flatMap((board) => (board.versions || [{ version: '', files: { pcb: board.file } }])
+  .filter((v) => v.files.pcb).map((v) => ({ board, version: v.version })));
 fs.mkdirSync(THUMBS_DIR, { recursive: true });
 
 const { server, url } = externalUrl ? { server: null, url: externalUrl.replace(/\/$/, '') } : await startServer();
@@ -78,10 +80,10 @@ let failed = 0;
 try {
   const page = await browser.newPage({ viewport: { width: 1600, height: 1000 }, deviceScaleFactor: 1 });
   page.on('pageerror', (e) => console.warn(`  page error: ${e.message}`));
-  for (const board of boards) {
-    process.stdout.write(`${board.id} … `);
+  for (const { board, version } of jobs) {
+    process.stdout.write(`${board.id} ${version} … `);
     try {
-      await page.goto(`${url}/?board=${encodeURIComponent(board.id)}`, { waitUntil: 'load' });
+      await page.goto(`${url}/?${new URLSearchParams({ board: board.id, version })}`, { waitUntil: 'load' });
       await page.waitForFunction(() => window.__viewer?.api && !document.getElementById('loading')?.classList.contains('show'), null, { timeout: 120000 });
       await page.waitForTimeout(300);
       const res = await page.evaluate(() => window.__viewer.exportThumbs({ download: false }));
@@ -117,5 +119,5 @@ function toWebP(file, ext) {
   return path.basename(file);
 }
 
-if (failed) { console.error(`\nthumbs: ${failed} of ${boards.length} failed`); process.exit(1); }
+if (failed) { console.error(`\nthumbs: ${failed} of ${jobs.length} failed`); process.exit(1); }
 await import('./catalog.mjs');   // link the new images into boards.json

@@ -18,7 +18,7 @@
  *   LIB   ~ x ~ y ~ `attrs` ~ rot ~ ~ gId ~ ... #@$ item #@$ item ...
  */
 
-import { parsePathD, circleRing, cleanPts, nestRings, pointInRing } from './geom.js?v=58';
+import { parsePathD, circleRing, cleanPts, nestRings, bboxOfRings } from './geom.js?v=62';
 
 export const UNIT_MM = 0.254; // 1 EasyEDA unit = 10 mil = 0.254 mm
 
@@ -475,6 +475,9 @@ export function parsePCB(json, fileName) {
   }
   data.holes = hs;
 
+  // the view is centred on this box: use the outline, since a file can hold
+  // notes and shapes outside the board
+  if (data.outlineRings.length) ({ minX, minY, maxX, maxY } = bboxOfRings(data.outlineRings));
   if (minX < Infinity) {
     data.bbox = { minX, minY, maxX, maxY, w: maxX - minX, h: maxY - minY, cx: (minX + maxX) / 2, cy: (minY + maxY) / 2 };
   }

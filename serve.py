@@ -2,7 +2,7 @@
 """Local static server for the EasyEDA PCB viewer.
 
 Serves this directory and adds GET /_files → a JSON list of board files
-(boards/*.json plus any *.json next to index.html). The viewer only uses it
+(boards/**/*.json plus any *.json next to index.html). The viewer only uses it
 for auto-discovery when no boards.json catalogue exists; the deployed site is
 plain static hosting.
 """
@@ -19,13 +19,18 @@ PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8017
 
 def board_files():
     files = []
-    for folder, prefix in (("boards", "boards/"), (".", "")):
-        try:
-            names = [f for f in os.listdir(os.path.join(ROOT, folder))
-                     if f.lower().endswith(".json") and not f.startswith(".")]
-        except OSError:
-            names = []
-        files += sorted(prefix + f for f in names)
+    boards = os.path.join(ROOT, "boards")
+    for dirpath, dirnames, filenames in os.walk(boards):
+        dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
+        for f in sorted(filenames):
+            if f.lower().endswith(".json") and not f.startswith("."):
+                files.append(os.path.relpath(os.path.join(dirpath, f), ROOT).replace(os.sep, "/"))
+    try:
+        names = [f for f in os.listdir(ROOT)
+                 if f.lower().endswith(".json") and not f.startswith(".")]
+    except OSError:
+        names = []
+    files += sorted(names)
     return files
 
 

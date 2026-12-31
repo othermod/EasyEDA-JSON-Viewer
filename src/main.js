@@ -9,12 +9,14 @@
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { parsePCB } from './parser.js?v=58';
-import { buildBoard, BOARD_THEMES, COPPER_FINISHES } from './build.js?v=58';
-import { loadCatalog, createGallery } from './gallery.js?v=58';
+import { parsePCB } from './parser.js?v=62';
+import { buildBoard, BOARD_THEMES, COPPER_FINISHES } from './build.js?v=62';
+import { loadCatalog, createGallery, viewableVersions, boardUrl } from './gallery.js?v=62';
+import { wireMenu, openMenu, fillFilesMenu } from './menus.js?v=62';
 
 /* ---------------- DOM ---------------- */
 const $ = (id) => document.getElementById(id);
+const stage = $('stage');
 const canvas = $('view');
 const elLoading = $('loading');
 const elLoadLabel = $('load-label');
@@ -24,32 +26,54 @@ const elLoadFill = $('load-fill');
 const elError = $('error');
 const elDrop = $('drop');
 const elTitle = $('board-title');
-const elStats = $('board-stats');
 const elCard = $('info-card');
 const elNetCard = $('net-card');
 const elNetTip = $('net-tip');
 
+let errorTimer = 0;
 function showError(msg) {
   elError.textContent = msg;
   elError.classList.add('show');
-  setTimeout(() => elError.classList.remove('show'), 6000);
+  clearTimeout(errorTimer);
+  errorTimer = setTimeout(() => elError.classList.remove('show'), 8000);
 }
-window.addEventListener('error', (e) => showError('JS error: ' + e.message));
-window.addEventListener('unhandledrejection', (e) => showError('Async error: ' + (e.reason?.message || e.reason)));
+// the browser console already has the details of unexpected errors
+const showUnexpected = () => showError('Something went wrong. Reload the page to try again.');
+window.addEventListener('error', showUnexpected);
+window.addEventListener('unhandledrejection', showUnexpected);
+
+/** Fill a <dl> with [label, value] pairs; a value may be a DOM node. */
+function fillFacts(dl, facts) {
+  dl.textContent = '';
+  for (const [k, v] of facts) {
+    const dt = document.createElement('dt'), dd = document.createElement('dd');
+    dt.textContent = k;
+    dd.append(v);
+    dl.append(dt, dd);
+  }
+}
 
 /* ---------------- renderer / scene ---------------- */
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.05;
-renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFShadowMap;
+const NO_WEBGL = 'This browser can’t show 3D graphics. Turn on hardware acceleration, or try another browser.';
+let renderer = null;           // null without WebGL: the gallery still works
+try { renderer = new THREE.WebGLRenderer({ canvas, antialias: true }); } catch { /* reported when a board is opened */ }
 
+// size of the drawing area (the page minus its bars and panel)
+let viewW = Math.max(1, stage.clientWidth), viewH = Math.max(1, stage.clientHeight);
+if (renderer) {
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.setSize(viewW, viewH, false);
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.05;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
+}
+
+const BACKGROUND = 0x1a1c1f;   // same as --canvas in index.html
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x0b0d12);
+scene.background = new THREE.Color(BACKGROUND);
 
-const camera3d = new THREE.PerspectiveCamera(38, window.innerWidth / window.innerHeight, 0.5, 4000);
+const camera3d = new THREE.PerspectiveCamera(38, viewW / viewH, 0.5, 4000);
 // Board coordinates lie in the XZ plane (thickness along Y); the board's
 // vertical axis is Z, just like in the 2D view. Keeping the camera roll tied
 // to it makes horizontal drags orbit around the vertical axis (left/right)
@@ -144,15 +168,16 @@ function updateLighting() {
   rim.position.copy(_lightDir).multiplyScalar(D * 0.9);
 }
 
-const controls3d = new OrbitControls(camera3d, renderer.domElement);
+const controls3d = new OrbitControls(camera3d, canvas);
 controls3d.enableDamping = true;
 controls3d.dampingFactor = 0.065;
 controls3d.minDistance = 5;
 controls3d.maxDistance = 1200;
 controls3d.autoRotateSpeed = 0.55;
 controls3d.target.set(0, 0, 0);
+controls3d.addEventListener('start', () => { tween = null; updatePresetButtons(null); });
 
-const controls2d = new OrbitControls(camera2d, renderer.domElement);
+const controls2d = new OrbitControls(camera2d, canvas);
 controls2d.enableDamping = true;
 controls2d.dampingFactor = 0.065;
 controls2d.enableRotate = false;
@@ -183,6 +208,7 @@ function fitShadow() {
 let boardApi = null;
 let boardData = null;
 let currentEntry = null;       // catalogue entry of the loaded board (null for dropped files)
+let currentVersion = null;     // …and which of its versions
 let catalog = null;            // parsed boards.json (null when the site has none)
 let gallery = null;            // gallery controller
 let loadToken = 0;             // ignores builds superseded by a newer load
@@ -209,14 +235,42 @@ const PREF_CONTROLS = [
 const xrayLevel = () => Math.min(1, Math.max(0, (parseFloat($('rng-xray').value) || 0) / 100));
 const setXraySlider = (pct) => {
   $('rng-xray').value = String(Math.round(Math.min(100, Math.max(0, pct))));
-  $('xray-val').textContent = $('rng-xray').value + '%';
+  showXrayValue();
 };
+function showXrayValue() {
+  const pct = $('rng-xray').value + '%';
+  $('xray-val').textContent = pct;
+  $('rng-xray').style.setProperty('--pct', pct);
+}
+
+/** Colour swatches (a radio group) for BOARD_THEMES / COPPER_FINISHES. */
+function buildSwatches(id, items, colorOf) {
+  for (const [value, item] of Object.entries(items)) {
+    const label = document.createElement('label');
+    label.className = 'swatch';
+    label.title = item.name;
+    label.style.background = '#' + colorOf(item).toString(16).padStart(6, '0');
+    const input = document.createElement('input');
+    Object.assign(input, { type: 'radio', name: id, value, className: 'sr', ariaLabel: item.name });
+    label.append(input);
+    $(id).append(label);
+  }
+}
+const swatchValue = (id) => $(id).querySelector(':checked')?.value;
+const setSwatch = (id, value) => {
+  const input = [...$(id).querySelectorAll('input')].find((i) => i.value === value);
+  if (input) input.checked = true;
+};
+buildSwatches('sel-theme', BOARD_THEMES, (t) => t.top);
+buildSwatches('sel-finish', COPPER_FINISHES, (f) => f.color);
+setSwatch('sel-theme', opts.theme);
+setSwatch('sel-finish', opts.finish);
 function readPrefs() {
   try { return JSON.parse(localStorage.getItem(PREF_KEY) || '{}'); } catch { return {}; }
 }
 function savePrefs() {
   const p = {
-    theme: $('sel-theme').value, finish: $('sel-finish').value,
+    theme: swatchValue('sel-theme'), finish: swatchValue('sel-finish'),
     thickness: $('sel-thickness').value, mode: viewMode,
     xray: xrayLevel(),
   };
@@ -230,14 +284,14 @@ function applyPrefsToControls() {
   }
   if (typeof p.xray === 'number') setXraySlider(p.xray * 100);
   else if (p.pcb === false) setXraySlider(100); // older saved prefs: PCB off = full X-ray
-  if (p.theme) $('sel-theme').value = p.theme;
-  if (p.finish) $('sel-finish').value = p.finish;
+  if (p.theme) setSwatch('sel-theme', p.theme);
+  if (p.finish) setSwatch('sel-finish', p.finish);
   if (p.thickness) $('sel-thickness').value = p.thickness;
   viewMode = p.mode === '3d' ? '3d' : '2d';
 }
 function syncOptsFromControls() {
-  opts.theme = $('sel-theme').value;
-  opts.finish = $('sel-finish').value;
+  opts.theme = swatchValue('sel-theme');
+  opts.finish = swatchValue('sel-finish');
   opts.thickness = parseFloat($('sel-thickness').value) || 1.6;
 }
 
@@ -313,7 +367,7 @@ function orthoFrustum(aspect, margin = 1.12) {
 }
 
 function updateOrthoFrustum() {
-  const f = orthoFrustum(window.innerWidth / Math.max(1, window.innerHeight));
+  const f = orthoFrustum(viewW / viewH);
   camera2d.left = f.left; camera2d.right = f.right;
   camera2d.top = f.top; camera2d.bottom = f.bottom;
   camera2d.updateProjectionMatrix();
@@ -362,9 +416,7 @@ function applyModeState() {
   }
   $('btn-2d').classList.toggle('active', viewMode === '2d');
   $('btn-3d').classList.toggle('active', viewMode === '3d');
-  const spin = $('chk-rotate');
-  spin.disabled = viewMode === '2d';
-  $('lbl-rotate').classList.toggle('disabled', viewMode === '2d');
+  $('lbl-rotate').hidden = viewMode === '2d';
   // 2D offers only Front / Back (board faces); the other angles are 3D-only
   document.querySelectorAll('[data-preset]').forEach(b => {
     b.hidden = viewMode === '2d' && b.dataset.mode === '3d';
@@ -428,6 +480,20 @@ function resetView() {
   else apply3DPreset('iso');
 }
 
+/** Zoom about the centre of the view; factor > 1 moves closer. */
+function zoomBy(factor) {
+  if (viewMode === '2d') {
+    camera2d.zoom = Math.max(controls2d.minZoom, Math.min(controls2d.maxZoom, camera2d.zoom * factor));
+    camera2d.updateProjectionMatrix();
+    return;
+  }
+  const from = tween ? tween.toPos : camera3d.position;
+  const target = tween ? tween.toTgt : controls3d.target;
+  const offset = from.clone().sub(target);
+  const dist = Math.max(controls3d.minDistance, Math.min(controls3d.maxDistance, offset.length() / factor));
+  flyTo(target.clone().add(offset.setLength(dist)), target, 250);
+}
+
 function focusComp(comp) {
   const f = comp._focus || { x: 0, z: 0 };
   const span = Math.max(12, Math.min(45, (boardApi?.bounds.w || 100) * 0.22));
@@ -456,7 +522,6 @@ function showLoading(label, sub = '', frac = null) {
   elLoading.classList.add('show');
   elLoadLabel.textContent = label;
   elLoadSub.textContent = sub;
-  elLoadBar.classList.add('show');
   if (frac == null || !isFinite(frac)) {
     elLoadBar.classList.add('indeterminate');
     elLoadFill.style.width = '0';
@@ -522,11 +587,34 @@ async function buildCurrent() {
   return true;
 }
 
-async function loadJsonText(text, name, entry = null) {
+/** Which page is showing: the gallery, a board, or the empty start page. */
+function updateScreen() {
+  document.body.dataset.screen = gallery?.isOpen() ? 'gallery' : boardData ? 'board' : 'empty';
+  resize();
+}
+
+/** Without a board or a gallery, the page asks for a file. */
+function showStartIfEmpty() {
+  elDrop.classList.toggle('show', !boardData && !gallery?.isOpen());
+}
+
+function resize() {
+  const w = Math.max(1, stage.clientWidth), h = Math.max(1, stage.clientHeight);
+  if (!renderer || (w === viewW && h === viewH)) return;
+  viewW = w; viewH = h;
+  camera3d.aspect = w / h;
+  camera3d.updateProjectionMatrix();
+  updateOrthoFrustum();
+  renderer.setSize(w, h, false);
+  renderer.render(scene, camera);   // resizing clears the canvas; avoid a blank frame
+}
+
+async function loadJsonText(text, name, entry = null, version = null) {
+  if (!renderer) { showError(NO_WEBGL); hideLoading(); backToGalleryIfEmpty(); return; }
   let json;
-  try { json = JSON.parse(text); } catch (e) { showError('Not valid JSON: ' + e.message); hideLoading(); backToGalleryIfEmpty(); return; }
+  try { json = JSON.parse(text); } catch (e) { showError('That file is not a valid EasyEDA board file.'); hideLoading(); backToGalleryIfEmpty(); return; }
   if (json.schematics || json.docType === '5' || json.docType === '1') {
-    showError('That looks like a schematic file — this viewer renders PCB source files (PCB_*.json).');
+    showError('That is a schematic. Open the PCB file instead (PCB_*.json).');
     hideLoading();
     backToGalleryIfEmpty();
     return;
@@ -539,6 +627,9 @@ async function loadJsonText(text, name, entry = null) {
     if (token !== loadToken) return;
     boardData = data;
     currentEntry = entry;
+    currentVersion = version;
+    updateScreen();
+    showStartIfEmpty();
     opts.thickness = data.thicknessMM || opts.thickness; // the file's own thickness first
     if (!(await buildCurrent()) || token !== loadToken) return;
     applyPrefsToControls();
@@ -550,36 +641,38 @@ async function loadJsonText(text, name, entry = null) {
     applyModeState();
     if (viewMode === '2d') fit2D('front'); else apply3DPreset('iso', true);
     updateStats(data);
-    gallery?.markCurrent(entry?.id || null);
-    document.title = (entry?.title || fileNameLabel(name)) + ' · ' + siteName();
-    elDrop.classList.remove('show');
+    gallery?.markCurrent(entry, version);
+    updateBoardBar();
+    document.title = [entry?.title || fileNameLabel(name), version?.version].filter(Boolean).join(' ') + ' · ' + siteName();
     hideLoading();
   } catch (e) {
     console.error(e);
     window.__err = e.stack || String(e);
     hideLoading();
-    showError('Build failed: ' + e.message);
+    showError('This board could not be drawn. The file may be damaged or from another version of EasyEDA.');
     backToGalleryIfEmpty();
   }
 }
 
-async function loadUrl(url, entry = null) {
+async function loadUrl(url, entry = null, version = null) {
+  if (!renderer) { showError(NO_WEBGL); hideLoading(); backToGalleryIfEmpty(); return; }
   showLoading('Downloading ' + (entry?.title || fileNameLabel(boardFileName(url))) + '…');
   try {
     const r = await fetch(url);
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const text = await r.text();
-    await loadJsonText(text, boardFileName(url), entry);
+    await loadJsonText(text, boardFileName(url), entry, version);
   } catch (e) {
     hideLoading();
-    showError('Could not load ' + url + ': ' + e.message);
+    console.error(e);
+    showError('The board could not be downloaded. Check your connection and try again.');
     if (catalog) showGallery({ push: false });
-    else elDrop.classList.add('show');
+    else showStartIfEmpty();
   }
 }
 
 async function loadLocalFile(file) {
-  currentEntry = null;
+  currentEntry = currentVersion = null;
   history.replaceState(null, '', location.pathname); // a local file has no shareable URL
   // the gallery (landing page or board picker) covers the viewer while it is
   // open — get out of its way for every route here: the toolbar's Open…, the
@@ -589,54 +682,61 @@ async function loadLocalFile(file) {
 }
 
 /* ---------------- board gallery / routing ---------------- */
-function setUrlBoard(id, mode /* 'push' | 'replace' */) {
-  const url = new URL(location.href);
-  url.search = '';
-  if (id) url.searchParams.set('board', id);
-  history[mode === 'push' ? 'pushState' : 'replaceState']({ board: id || null }, '', url);
+function setUrlBoard(board, version, mode = 'push' /* | 'replace' */) {
+  history[mode + 'State'](null, '', board ? boardUrl(board, version?.version) : location.pathname);
 }
 
 function showGallery({ push = true } = {}) {
   if (!gallery) return;
   clearSelection();
   hideNetTip();
-  gallery.show({ over: !!boardApi });
-  if (push) setUrlBoard(null, 'push');
+  gallery.show();
+  showStartIfEmpty();
+  updateScreen();
+  if (push) setUrlBoard(null);
   document.title = catalog?.project?.name ? catalog.project.name + ' · PCB Viewer' : 'EasyEDA PCB Viewer';
 }
 
-/** After a failed file load: with no board left to show, the gallery is the page again. */
+/** After a failed file load: with no board to show, the gallery (or start page) is the page again. */
 function backToGalleryIfEmpty() {
-  if (catalog && !boardApi) showGallery({ push: false });
+  if (boardApi) return;
+  if (catalog) showGallery({ push: false }); else showStartIfEmpty();
 }
 
 function hideGallery() {
   gallery?.hide();
+  updateScreen();
 }
 
 function toggleGallery() {
   if (!gallery) return;
   if (gallery.isOpen()) {
-    if (boardApi) { hideGallery(); setUrlBoard(currentEntry?.id || null, 'push'); }
+    if (boardApi) { hideGallery(); setUrlBoard(currentEntry, currentVersion); }
   } else {
     showGallery({ push: true });
   }
 }
 
-async function openBoard(entry, { push = true } = {}) {
+/** Open a board, by default its newest version. */
+async function openBoard(entry, { version = null, push = true } = {}) {
+  if (!renderer) { showError(NO_WEBGL); backToGalleryIfEmpty(); return; }
+  const versions = viewableVersions(entry);
+  const v = versions.find((x) => x.version === version) || versions[0];
+  if (!v) { showError('There is no 3D view for this board.'); backToGalleryIfEmpty(); return; }
   hideGallery();
-  setUrlBoard(entry.id, push ? 'push' : 'replace');
-  await loadUrl(entry.file, entry);
+  setUrlBoard(entry, v, push ? 'push' : 'replace');
+  if (v === currentVersion && boardApi) return;   // already loaded
+  await loadUrl(v.files.pcb, entry, v);
 }
 
 /* Browser back/forward: the URL decides between the gallery and a board. */
 async function routeFromUrl() {
   if (!catalog) return;
-  const id = new URLSearchParams(location.search).get('board');
+  const params = new URLSearchParams(location.search);
+  const id = params.get('board');
   const entry = id ? catalog.boards.find((b) => b.id === id) : null;
   if (entry) {
-    if (entry === currentEntry && boardApi) hideGallery();
-    else await openBoard(entry, { push: false });
+    await openBoard(entry, { version: params.get('version'), push: false });
   } else {
     showGallery({ push: false });
   }
@@ -648,7 +748,7 @@ async function autoDetect() {
     const r = await fetch('./_files');
     if (r.ok) {
       const files = await r.json();
-      const pcb = files.find(f => /^PCB.*\.json$/i.test(f.split('/').pop())) || files.find(f => /\.json$/i.test(f));
+      const pcb = files.find(f => /^PCB.*\.json$/i.test(f.split('/').pop())) || files.find(f => f.startsWith('boards/'));
       if (pcb) { await loadUrl(encodePath(pcb)); return; }
     }
   } catch { /* not serve.py */ }
@@ -657,29 +757,24 @@ async function autoDetect() {
     const r = await fetch('./');
     if (r.ok) {
       const html = await r.text();
-      const m = html.match(/href="([^"]*PCB[^"]*\.json)"/i) || html.match(/href="([^"]+\.json)"/i);
+      const m = html.match(/href="([^"]*PCB[^"]*\.json)"/i);
       if (m) { await loadUrl(encodePath(decodeURIComponent(m[1]).replace(/^\.\//, ''))); return; }
     }
   } catch { /* file:// */ }
   hideLoading();
-  elDrop.classList.add('show');
+  showStartIfEmpty();
 }
 
 function updateStats(data) {
   const s = data.stats;
   const { w, h } = boardSize(data);
-  const title = currentEntry?.title
-    ? currentEntry.title + (currentEntry.subtitle ? '  ·  ' + currentEntry.subtitle : '')
-    : fileNameLabel(data.title);
-  elTitle.textContent = title;
-  const layers = data.copperLayers > 2 ? `<span>${data.copperLayers} layers</span>` : '';
-  elStats.innerHTML =
-    `<span>${w.toFixed(1)} × ${h.toFixed(1)} mm</span>` + layers +
-    `<span>${s.components} parts</span>` +
-    `<span>${s.vias} vias</span>` +
-    `<span>${s.tracks} tracks</span>` +
-    `<span>${s.pads} pads</span>` +
-    `<span>${data.holes.length} drill holes</span>`;
+  elTitle.textContent = currentEntry?.title || fileNameLabel(data.title);
+  fillFacts($('board-stats'), [
+    ['Size', `${w.toFixed(1)} × ${h.toFixed(1)} mm`],
+    ...(data.copperLayers ? [['Copper layers', data.copperLayers]] : []),
+    ['Parts', s.components], ['Tracks', s.tracks], ['Vias', s.vias],
+    ['Pads', s.pads], ['Drill holes', data.holes.length],
+  ].map(([k, v]) => [k, String(v)]));
 }
 
 /* ---------------- picking / info card / net highlight ---------------- */
@@ -698,8 +793,9 @@ function isVisibleDeep(o) {
  * X-ray mode the board is transparent, so both sides are pickable directly. */
 function raycastAt(clientX, clientY, withComponents = true) {
   if (!boardApi) return null;
-  pointer.x = (clientX / window.innerWidth) * 2 - 1;
-  pointer.y = -(clientY / window.innerHeight) * 2 + 1;
+  const r = canvas.getBoundingClientRect();
+  pointer.x = ((clientX - r.left) / r.width) * 2 - 1;
+  pointer.y = -((clientY - r.top) / r.height) * 2 + 1;
   raycaster.setFromCamera(pointer, camera);
 
   const boardOpaque = boardApi.layers.board && !(boardApi.isXray && boardApi.isXray());
@@ -741,7 +837,6 @@ function raycastAt(clientX, clientY, withComponents = true) {
 function showNetTip(hit, x, y) {
   $('net-tip-name').textContent = hit.net;
   $('net-tip-kind').textContent = hit.kind;
-  $('net-tip-hint').textContent = selectedNet === hit.net ? 'net highlighted' : 'click to highlight';
   elNetTip.classList.add('show');
   const pad = 14;
   const w = elNetTip.offsetWidth, h = elNetTip.offsetHeight;
@@ -822,7 +917,7 @@ function selectComp(comp) {
 }
 
 function deselect() {
-  if (!selectedComp) { elCard.classList.remove('show'); return; }
+  if (!selectedComp) { elCard.hidden = true; return; }
   selectedComp._group.traverse((o) => {
     if (o.isMesh && o.userData._origMat) {
       if (Array.isArray(o.material)) o.material.forEach(m => m.dispose && m.dispose());
@@ -832,34 +927,26 @@ function deselect() {
     }
   });
   selectedComp = null;
-  elCard.classList.remove('show');
+  elCard.hidden = true;
 }
 
 function clearNet() {
-  if (!selectedNet) { elNetCard.classList.remove('show'); return; }
+  if (!selectedNet) { elNetCard.hidden = true; return; }
   selectedNet = null;
   boardApi?.setNetHighlight(null);
-  elNetCard.classList.remove('show');
+  elNetCard.hidden = true;
 }
 
 function selectNet(name) {
   if (!boardApi || !name) { clearNet(); return; }
   deselect();
   selectedNet = name;
-  const tris = boardApi.setNetHighlight(name);
+  boardApi.setNetHighlight(name);
   const s = boardApi.netSummary?.[name] || {};
-  const parts = [];
-  if (s.pads) parts.push(s.pads + (s.pads === 1 ? ' pad' : ' pads'));
-  if (s.tracks) parts.push(s.tracks + (s.tracks === 1 ? ' track' : ' tracks'));
-  if (s.vias) parts.push(s.vias + (s.vias === 1 ? ' via' : ' vias'));
-  if (s.pours) parts.push(s.pours + (s.pours === 1 ? ' pour' : ' pours'));
   $('net-card-name').textContent = name;
-  $('net-card-stats').textContent = parts.join(' · ') || (tris ? tris + ' shaded triangles' : '');
-  elNetCard.classList.add('show');
-  // refresh the tooltip hint if it is currently visible over this net
-  if (elNetTip.classList.contains('show') && $('net-tip-name').textContent === name) {
-    $('net-tip-hint').textContent = 'net highlighted';
-  }
+  fillFacts($('net-card-facts'), [['Pads', s.pads], ['Tracks', s.tracks], ['Vias', s.vias], ['Pours', s.pours]]
+    .filter(([, n]) => n).map(([k, n]) => [k, String(n)]));
+  elNetCard.hidden = false;
 }
 
 function clearSelection() {
@@ -870,17 +957,22 @@ function clearSelection() {
 function showCard(comp) {
   $('card-ref').textContent = comp.ref || comp.name || '?';
   $('card-value').textContent = comp.value || '';
-  $('card-pkg').textContent = comp.name || '';
-  const lcsc = comp.lcsc || '';
-  $('card-lcsc').innerHTML = lcsc
-    ? `LCSC <a href="https://www.lcsc.com/product-detail/_${lcsc}.html" target="_blank" rel="noreferrer">${lcsc}</a>`
-    : '';
-  $('card-mpn').textContent = comp.mpn || '';
-  $('card-model').textContent = boardApi?.modelStatus[comp.ref || comp.name] === 'model' ? '3D model ✓' : 'no 3D model';
-  $('card-pads').textContent = comp.pads.length + ' pads';
+  const facts = [['Package', comp.name || '']];
+  if (comp.mpn) facts.push(['Part number', comp.mpn]);
+  if (comp.lcsc) {
+    // the code comes from the board file: only ever use it as text
+    const a = document.createElement('a');
+    a.href = `https://www.lcsc.com/product-detail/_${encodeURIComponent(comp.lcsc)}.html`;
+    a.target = '_blank';
+    a.rel = 'noreferrer';
+    a.textContent = comp.lcsc;
+    facts.push(['LCSC', a]);
+  }
+  facts.push(['Pads', String(comp.pads.length)]);
+  fillFacts($('card-facts'), facts);
   const focusBtn = $('card-focus');
   focusBtn.onclick = () => focusComp(comp);
-  elCard.classList.add('show');
+  elCard.hidden = false;
 }
 
 /* ---------------- capture ---------------- */
@@ -891,10 +983,10 @@ function capture(scale = 2) {
   // produce corrupted pixels, so cap the physical pixel count as well
   const maxDim = 8192;
   const maxPixels = 20e6;
-  const px = window.innerWidth * window.innerHeight * pr * pr;
-  const effScale = Math.min(scale, maxDim / (Math.max(window.innerWidth, window.innerHeight) * pr), Math.sqrt(maxPixels / px));
-  const w = Math.max(1, Math.round(window.innerWidth * effScale));
-  const h = Math.max(1, Math.round(window.innerHeight * effScale));
+  const px = viewW * viewH * pr * pr;
+  const effScale = Math.min(scale, maxDim / (Math.max(viewW, viewH) * pr), Math.sqrt(maxPixels / px));
+  const w = Math.max(1, Math.round(viewW * effScale));
+  const h = Math.max(1, Math.round(viewH * effScale));
   renderer.setSize(w, h, false);
   if (camera.isPerspectiveCamera) {
     camera.aspect = w / h;
@@ -902,9 +994,9 @@ function capture(scale = 2) {
   }
   renderer.render(scene, camera);
   const url = renderer.domElement.toDataURL('image/png');
-  renderer.setSize(window.innerWidth, window.innerHeight, true);
+  renderer.setSize(viewW, viewH, false);
   if (camera.isPerspectiveCamera) {
-    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.aspect = viewW / viewH;
     camera.updateProjectionMatrix();
   }
   const a = document.createElement('a');
@@ -918,7 +1010,7 @@ function capture(scale = 2) {
  * top view at THUMB_W×THUMB_H with a transparent background. Alpha comes from
  * a second pass that draws every opaque mesh flat white on black, so the
  * result composites cleanly on any card background. Files are named
- * <board id>-iso / <board id>-top and belong in thumbs/ (see tools/catalog.mjs). */
+ * <board id>-<version>-iso / -top and belong in thumbs/ (see tools/catalog.mjs). */
 const THUMB_W = 1600, THUMB_H = 1000;
 const THUMB_DIR = new THREE.Vector3(0.62, 0.56, 0.78).normalize();
 
@@ -1045,7 +1137,7 @@ function renderThumbViews() {
     camera = saved.camera;
     updateLighting();
     renderer.setPixelRatio(saved.pixelRatio);
-    renderer.setSize(window.innerWidth, window.innerHeight, true);
+    renderer.setSize(viewW, viewH, false);
     matte.dispose();
   }
   return views;
@@ -1067,7 +1159,7 @@ async function dataURLToImageData(url) {
  *  as WebP, or PNG where the browser cannot encode WebP. */
 async function composeThumbs(views) {
   const out = {};
-  const bg = [11, 13, 18]; // scene background, for edge un-mixing
+  const bg = [BACKGROUND >> 16, (BACKGROUND >> 8) & 255, BACKGROUND & 255]; // for edge un-mixing
   for (const [name, v] of Object.entries(views)) {
     const beauty = await dataURLToImageData(v.beauty);
     const alpha = (await dataURLToImageData(v.alpha)).data;
@@ -1089,7 +1181,7 @@ async function composeThumbs(views) {
 }
 
 /** Renders the card images for the current board. With `download` they are
- *  saved as thumbs/<id>-iso.<ext> and thumbs/<id>-top.<ext>; the result is
+ *  saved as <id>-<version>-iso.<ext> and -top.<ext>; the result is
  *  also returned (data URLs) for scripted use. */
 async function exportThumbs({ download = true } = {}) {
   if (!boardApi) return null;
@@ -1104,7 +1196,7 @@ async function exportThumbs({ download = true } = {}) {
     clearSelection();
     const views = renderThumbViews();
     const images = await composeThumbs(views);
-    const id = currentEntry?.id || fileNameLabel(boardData.title).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'board';
+    const id = [currentEntry?.id, currentVersion?.version].filter(Boolean).join('-') || fileNameLabel(boardData.title).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'board';
     if (download) {
       for (const [name, img] of Object.entries(images)) {
         const a = document.createElement('a');
@@ -1122,6 +1214,56 @@ async function exportThumbs({ download = true } = {}) {
 }
 
 /* ---------------- UI wiring ---------------- */
+function menuButton(label, sub, isCurrent, onClick) {
+  const btn = document.createElement('button');
+  if (isCurrent) btn.setAttribute('aria-current', 'true');
+  const text = document.createElement('span');
+  text.textContent = label;
+  if (sub) {
+    const small = document.createElement('small');
+    small.textContent = sub;
+    text.append(small);
+  }
+  btn.append(text);
+  btn.addEventListener('click', onClick);
+  return btn;
+}
+
+/** Top bar for the loaded board: board and version switchers, files, Buy.
+ *  A file from the user's computer has none of these but the switcher. */
+function updateBoardBar() {
+  if (!catalog) return;
+  const items = catalog.boards.filter((b) => viewableVersions(b).length).map((b) => {
+    const btn = menuButton(b.title || b.id, b.subtitle, b === currentEntry, () => openBoard(b));
+    const thumb = viewableVersions(b)[0].thumb;
+    if (thumb) {
+      const img = new Image();
+      img.src = thumb;
+      img.alt = '';
+      btn.prepend(img);
+    }
+    return btn;
+  });
+  $('board-menu').replaceChildren(...items, document.createElement('hr'),
+    menuButton('Open a file from your computer', '', false, () => $('file-input').click()));
+
+  const versions = currentEntry ? viewableVersions(currentEntry) : [];
+  $('version-wrap').hidden = versions.length < 2;
+  $('version-name').textContent = currentVersion?.version || '';
+  $('version-menu').replaceChildren(...versions.map((v, i) =>
+    menuButton(v.version, i === 0 ? 'Latest' : '', v === currentVersion, () => openBoard(currentEntry, { version: v.version }))));
+
+  $('files-wrap').hidden = !currentEntry || !fillFilesMenu($('files-menu'), currentEntry, currentVersion);
+  $('btn-buy').hidden = !currentEntry?.store;
+  if (currentEntry?.store) $('btn-buy').href = currentEntry.store;
+}
+
+function togglePanel(open = document.body.classList.contains('panel-closed')) {
+  document.body.classList.toggle('panel-closed', !open);
+  $('btn-panel').setAttribute('aria-expanded', String(open));
+  resize();
+}
+
 function wireUI() {
   document.querySelectorAll('[data-preset]').forEach(btn => {
     btn.addEventListener('click', () => applyPreset(btn.dataset.preset));
@@ -1141,10 +1283,19 @@ function wireUI() {
     boardApi.layers.bodies.visible = e.target.checked;
     boardApi.layers.models.visible = e.target.checked;
   });
+  for (const card of [elCard, elNetCard]) card.querySelector('.close').addEventListener('click', clearSelection);
+  $('btn-help').addEventListener('click', () => $('help').showModal());
+  $('help').addEventListener('click', (e) => { if (e.target === $('help') || e.target.closest('.close')) $('help').close(); });
+  $('btn-panel').addEventListener('click', () => togglePanel());
+  togglePanel(!window.matchMedia('(max-width: 860px)').matches);
+  $('btn-zoom-in').addEventListener('click', () => zoomBy(1.4));
+  $('btn-zoom-out').addEventListener('click', () => zoomBy(1 / 1.4));
+  wireMenu($('btn-save'), $('save-menu'));
+
   $('rng-xray').addEventListener('input', (e) => {
     const pct = parseFloat(e.target.value) || 0;
     if (pct > 0) lastXrayPct = pct;
-    $('xray-val').textContent = pct + '%';
+    showXrayValue();
     boardApi?.setXray(pct / 100);
     syncXrayLegend();
   });
@@ -1174,27 +1325,39 @@ function wireUI() {
     if (f) await loadLocalFile(f);
   });
 
+  $('btn-browse').addEventListener('click', () => fileInput.click());
+
   // drag & drop
   let dragDepth = 0;
-  window.addEventListener('dragenter', (e) => { e.preventDefault(); dragDepth++; elDrop.classList.add('show'); });
-  window.addEventListener('dragleave', (e) => { e.preventDefault(); if (--dragDepth <= 0) { dragDepth = 0; if (!boardData) elDrop.classList.add('show'); else elDrop.classList.remove('show'); } });
+  const endDrag = () => { dragDepth = 0; elDrop.classList.remove('dragging'); showStartIfEmpty(); };
+  window.addEventListener('dragenter', (e) => { e.preventDefault(); dragDepth++; elDrop.classList.add('show', 'dragging'); });
+  window.addEventListener('dragleave', (e) => { e.preventDefault(); if (--dragDepth <= 0) endDrag(); });
   window.addEventListener('dragover', (e) => e.preventDefault());
   window.addEventListener('drop', async (e) => {
     e.preventDefault();
-    dragDepth = 0;
-    elDrop.classList.remove('show');
+    endDrag();
     const f = e.dataTransfer.files[0];
     if (f) await loadLocalFile(f);
   });
 
   // keyboard
   window.addEventListener('keydown', (e) => {
-    if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA') return;
+    if (e.ctrlKey || e.metaKey || e.altKey || $('help').open) return;
     const k = e.key.toLowerCase();
+    const menu = openMenu();
+    if (menu) { if (k === 'escape') { menu.close(); menu.focus(); } return; }
+    // leave a focused control the keys it uses itself
+    if (e.target.tagName === 'SELECT') return;
+    if (k === ' ' && e.target !== document.body && e.target !== canvas) return;
+    if (k === '?') { $('help').showModal(); return; }
     // while the gallery is open it owns the screen; only B / Esc reach the viewer
     if (gallery?.isOpen() && k !== 'b' && k !== 'escape') return;
+    if (!boardApi && !gallery?.isOpen()) return;
     if (k === 'b') toggleGallery();
-    else if (k === 'h') document.body.classList.toggle('ui-hidden');
+    else if (k === 'h') { document.body.classList.toggle('ui-hidden'); resize(); }
+    else if (k === 'l') togglePanel();
+    else if (k === '+' || k === '=') zoomBy(1.4);
+    else if (k === '-') zoomBy(1 / 1.4);
     else if (k === 'm') setViewMode(viewMode === '2d' ? '3d' : '2d');
     else if (k === ' ') {
       if (viewMode !== '3d') return;
@@ -1212,7 +1375,7 @@ function wireUI() {
     else if (k === 'r') resetView();
     else if (k === 't') exportThumbs();
     else if (k === 'escape') {
-      if (gallery?.isOpen()) { if (boardApi) { hideGallery(); setUrlBoard(currentEntry?.id || null, 'push'); } }
+      if (gallery?.isOpen()) { if (boardApi) toggleGallery(); }
       else if (selectedComp || selectedNet) clearSelection();
       else if (gallery) showGallery();
     }
@@ -1226,12 +1389,7 @@ function wireUI() {
 
   window.addEventListener('popstate', routeFromUrl);
 
-  window.addEventListener('resize', () => {
-    camera3d.aspect = window.innerWidth / window.innerHeight;
-    camera3d.updateProjectionMatrix();
-    if (viewMode === '2d') updateOrthoFrustum();
-    renderer.setSize(window.innerWidth, window.innerHeight);
-  });
+  new ResizeObserver(resize).observe(stage);
 
   // persist every control so preferences survive reloads
   for (const [id] of PREF_CONTROLS) $(id).addEventListener('change', savePrefs);
@@ -1245,17 +1403,18 @@ function applyToggles() {
   boardApi.layers.silkTop.visible = $('chk-silk').checked;
   boardApi.layers.silkBottom.visible = $('chk-silk').checked;
   boardApi.layers.labels.visible = $('chk-labels').checked;
+  $('lbl-labels').hidden = !boardApi.layers.labels.children.length;   // EasyEDA may hide them all
   boardApi.layers.bodies.visible = $('chk-parts').checked;
   boardApi.layers.models.visible = $('chk-parts').checked;
   boardApi.setTheme(opts.theme);
   boardApi.setFinish(opts.finish);
   boardApi.setXray(xrayLevel());
-  $('xray-val').textContent = $('rng-xray').value + '%';
+  showXrayValue();
   syncXrayLegend();
 }
 
 /** X-ray mode shows a multilayer board's inner copper, one tint per layer;
- *  the legend in the control bar names them. Nothing to show in Solid mode or
+ *  the legend under the X-ray slider names them. Nothing to show in Solid mode or
  *  on a two-layer board. */
 let lastXrayPct = 100; // keyboard X restores this level
 let legendFor = null;
@@ -1264,23 +1423,16 @@ function syncXrayLegend() {
   const box = $('xray-legend');
   if (show && legendFor !== boardApi) {
     box.textContent = '';
-    const label = document.createElement('span');
-    label.className = 'ctl-label';
-    label.textContent = 'Inner';
-    box.appendChild(label);
     for (const l of boardApi.innerLayers) {
-      const item = document.createElement('span');
-      item.className = 'lg';
-      item.title = l.name + ' — copper layer inside the board';
+      const item = document.createElement('div');
       const dot = document.createElement('i');
-      dot.style.background = dot.style.color = l.color;
-      item.append(dot, document.createTextNode(l.name));
+      dot.style.background = l.color;
+      item.append(dot, l.name);
       box.appendChild(item);
     }
     legendFor = boardApi;
   }
-  box.classList.toggle('show', show);
-  $('xray-sep').classList.toggle('show', show);
+  box.hidden = !show;
 }
 
 /** Thickness change: rebuild in place; the camera is left where it is. */
@@ -1332,15 +1484,22 @@ async function boot() {
   if (catalog && catalog.boards.length) {
     gallery = createGallery({
       catalog,
-      onOpen: (entry) => openBoard(entry, { push: true }),
+      onOpen: openBoard,
       onFile: () => $('file-input').click(),
     });
-    $('btn-boards').hidden = false;
+    $('btn-boards').hidden = $('crumb-slash').hidden = false;
+    if (catalog.project?.name) $('brand').textContent = catalog.project.name;
+    if (catalog.project?.url) $('brand').href = catalog.project.url;
+    $('btn-switch').disabled = false;
+    $('btn-open').hidden = true;   // the gallery and the board menu offer it
+    wireMenu($('btn-switch'), $('board-menu'));
+    wireMenu($('btn-version'), $('version-menu'));
+    wireMenu($('btn-files'), $('files-menu'));
     applyPrefsToControls();
     syncOptsFromControls();
     const id = params.get('board');
     const entry = id ? catalog.boards.find((b) => b.id === id) : null;
-    if (entry) await openBoard(entry, { push: false });
+    if (entry) await openBoard(entry, { version: params.get('version'), push: false });
     else {
       if (id) showError('Unknown board: ' + id);
       showGallery({ push: false });
@@ -1358,5 +1517,5 @@ function syncViewer() {
 }
 
 wireUI();
-requestAnimationFrame(animate);
+if (renderer) requestAnimationFrame(animate);
 boot();

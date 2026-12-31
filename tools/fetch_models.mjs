@@ -22,7 +22,7 @@
  * automatically.  Run tools/optimize_models.mjs afterwards to meshopt-compress
  * the new GLBs.
  *
- * Usage: node tools/fetch_models.mjs boards/*.json [--only=REF,REF] [--force]
+ * Usage: node tools/fetch_models.mjs boards/<board>/<version>/PCB*.json [--only=REF,REF] [--force]
  */
 import fs from 'node:fs';
 import path from 'node:path';
