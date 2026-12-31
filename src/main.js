@@ -9,12 +9,12 @@
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { parsePCB } from './parser.js?v=80';
-import { buildBoard, BOARD_THEMES, COPPER_FINISHES } from './build.js?v=80';
-import { loadCatalog, createGallery, viewableVersions, boardUrl } from './gallery.js?v=80';
-import { wireMenu, openMenu, fillFilesMenu } from './menus.js?v=80';
-import { createPartList } from './parts.js?v=80';
-import { createNetList } from './nets.js?v=80';
+import { parsePCB } from './parser.js?v=81';
+import { buildBoard, BOARD_THEMES, COPPER_FINISHES } from './build.js?v=81';
+import { loadCatalog, createGallery, viewableVersions, boardUrl } from './gallery.js?v=81';
+import { wireMenu, openMenu, fillFilesMenu } from './menus.js?v=81';
+import { createPartList } from './parts.js?v=81';
+import { createNetList } from './nets.js?v=81';
 
 /* ---------------- DOM ---------------- */
 const $ = (id) => document.getElementById(id);
@@ -996,7 +996,7 @@ function selectNet(name) {
   const s = boardApi.netSummary?.[name] || {};
   $('net-card-name').textContent = name;
   const { top, bottom } = boardApi.netBounds() || {};
-  $('net-card-sides').textContent = top && bottom ? 'Pink is on the front, green is on the back. Use X-ray to see both.'
+  $('net-card-sides').textContent = top && bottom ? 'Red is on the front, blue is on the back. Use X-ray to see both.'
     : bottom ? 'All on the back.' : top ? 'All on the front.' : '';
   fillFacts($('net-card-facts'), [['Tracks', s.tracks], ['Vias', s.vias], ['Pours', s.pours]]
     .filter(([, n]) => n).map(([k, n]) => [k, String(n)]));

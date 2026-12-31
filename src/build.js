@@ -9,7 +9,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import {
   strokeContours, nestRings, ensureCCW, ensureCW, circleRing, pointInRing, ringArea, cutHoles,
-} from './geom.js?v=80';
+} from './geom.js?v=81';
 
 const num = (s) => parseFloat(s) || 0;
 const U = 0.254;
@@ -487,14 +487,14 @@ export async function buildBoard(data, opts = {}) {
   const matCopperTextBottom = matCopperText.clone();
   const copperTextBottomMats = [matCopperTextBottom];
   const matHole = new THREE.MeshStandardMaterial({ color: 0x0a0b0d, roughness: 1, side: THREE.DoubleSide, envMapIntensity: 0.2 });
-  // selected-net highlight: magenta on the top copper, lime on the bottom so
+  // selected-net highlight: red on the top copper, blue on the bottom, so
   // the two sides stay distinguishable where they overlap in X-ray
   const netHiMat = (color) => new THREE.MeshBasicMaterial({
     color, toneMapped: false, side: THREE.DoubleSide,
     transparent: true, opacity: 0.92, depthWrite: false,
   });
-  const matNetHiTop = netHiMat(0xff3fb4);
-  const matNetHiBottom = netHiMat(0x6dff3a);
+  const matNetHiTop = netHiMat(0xff4d4d);
+  const matNetHiBottom = netHiMat(0x3f82ff);
 
   // ---- layer groups ----
   const layers = {};
