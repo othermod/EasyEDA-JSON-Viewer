@@ -9,6 +9,7 @@ content-hashed URLs so a browser can never pair new HTML with old code:
     src/*.js                relative imports carry hashes
     vendor/three-<hash>/    only the modules actually imported
     vendor/fonts/           the interface font
+    assets/                 logo and other static images used by the page
     boards.json, boards/    catalogue entries point at hashed URLs
     thumbs/                 card images referenced by the catalogue
     models3d/               manifest (ok models with a file) + those GLBs
@@ -338,10 +339,17 @@ def stage(cfg):
     for v in sorted(closure):
         put(f'{vendor_dir}/{v[len("vendor/three/"):]}', read(v))
 
-    # index.html: font, import map + entry module + site meta
+    # index.html: font, logo and other static assets, import map + entry module + site meta
     html = read('index.html').decode('utf-8')
     font = 'vendor/fonts/open-sans.woff2'
     html = html.replace(f'./{font}', f'./{font}?v={put(font, read(font))}')
+    assets_dir = ROOT / 'assets'
+    if assets_dir.is_dir():
+        for p in sorted(assets_dir.iterdir()):
+            if not p.is_file() or p.name.startswith('.'):
+                continue
+            rel = p.relative_to(ROOT).as_posix()
+            html = html.replace(f'./{rel}', f'./{rel}?v={put(rel, read(rel))}')
     html, n = re.subn(r'(<script type="module" src=")\./src/main\.js(?:\?v=[^"]*)?(")',
                       rf'\g<1>./src/main.js?v={done["src/main.js"]}\g<2>', html)
     if n != 1:
@@ -574,6 +582,7 @@ def referenced(files, info):
     reqs += [(f, 'json' if f.split('?')[0].endswith('.json') else '')
              for b in cat['boards'] for v in b['versions'] for f in v['files'].values()]
     reqs += [(v[k], 'image') for b in cat['boards'] for v in b['versions'] for k in ('thumb', 'thumbAlt') if v.get(k)]
+    reqs += [(f'{rel}?v={short(data)}', 'image') for rel, data in files.items() if rel.startswith('assets/')]
     reqs.append((f'models3d/manifest.json?v={info["manifest_rev"]}', 'json'))
     reqs += [(f"models3d/{e['file']}?v={e['rev']}", '') for e in man.values() if isinstance(e, dict)]
     if 'og-cover.jpg' in files:

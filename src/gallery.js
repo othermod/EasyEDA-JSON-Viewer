@@ -30,7 +30,7 @@
  * images are exported from the viewer itself (press T). Without a catalogue the
  * viewer skips the gallery and behaves as a plain file viewer.
  */
-import { wireMenu, fillFilesMenu } from './menus.js?v=81';
+import { wireMenu, fillFilesMenu } from './menus.js?v=82';
 
 const $ = (id) => document.getElementById(id);
 

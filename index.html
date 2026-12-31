@@ -59,8 +59,9 @@
     grid-area: top; position: relative; z-index: 30; display: flex; align-items: center; gap: 4px;
     padding: 0 10px 0 16px; background: var(--bar); border-bottom: 1px solid var(--line);
   }
-  #brand { font-size: 17px; font-weight: 600; letter-spacing: -0.01em; color: var(--text); margin-right: 12px; white-space: nowrap; }
-  #brand:hover { color: var(--blue-text); text-decoration: none; }
+  #brand { display: flex; align-items: center; margin-right: 12px; }
+  #brand img { display: block; width: 28px; height: 28px; }
+  #brand:hover { text-decoration: none; opacity: 0.85; }
   #crumb { display: flex; align-items: center; min-width: 0; }
   #btn-boards .icon { display: none; }
   #crumb .slash { color: #55595f; margin: 0 2px; }
@@ -294,7 +295,8 @@
     #topbar { padding-left: 12px; gap: 0; }
     #topbar .label { display: none; }
     #topbar > .square, #topbar .collapse { width: 36px; padding: 0; flex: none; }
-    #brand { margin-right: 4px; font-size: 15px; }
+    #brand { margin-right: 4px; }
+    #brand img { width: 24px; height: 24px; }
     #panel { height: 42vh; border: 0; border-top: 1px solid var(--line); }
     #viewbar { gap: 6px; }
     #viewbar button, #viewbar .btn { padding: 0 9px; }
@@ -339,7 +341,7 @@
 </svg>
 
 <header id="topbar">
-  <a id="brand">PCB Viewer</a>
+  <a id="brand"><img src="./assets/othermod-icon.webp" alt="othermod"></a>
   <nav id="crumb" aria-label="Boards">
     <button id="btn-boards" title="All boards (B)" hidden aria-label="All boards"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg><span>Boards</span></button>
     <span class="slash board-only" id="crumb-slash" hidden>/</span>
@@ -535,6 +537,6 @@
   }
 }
 </script>
-<script type="module" src="./src/main.js?v=81"></script>
+<script type="module" src="./src/main.js?v=82"></script>
 </body>
 </html>

@@ -9,12 +9,12 @@
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { parsePCB } from './parser.js?v=81';
-import { buildBoard, BOARD_THEMES, COPPER_FINISHES } from './build.js?v=81';
-import { loadCatalog, createGallery, viewableVersions, boardUrl } from './gallery.js?v=81';
-import { wireMenu, openMenu, fillFilesMenu } from './menus.js?v=81';
-import { createPartList } from './parts.js?v=81';
-import { createNetList } from './nets.js?v=81';
+import { parsePCB } from './parser.js?v=82';
+import { buildBoard, BOARD_THEMES, COPPER_FINISHES } from './build.js?v=82';
+import { loadCatalog, createGallery, viewableVersions, boardUrl } from './gallery.js?v=82';
+import { wireMenu, openMenu, fillFilesMenu } from './menus.js?v=82';
+import { createPartList } from './parts.js?v=82';
+import { createNetList } from './nets.js?v=82';
 
 /* ---------------- DOM ---------------- */
 const $ = (id) => document.getElementById(id);
@@ -1566,7 +1566,11 @@ async function boot() {
       onFile: () => $('file-input').click(),
     });
     $('btn-boards').hidden = $('crumb-slash').hidden = false;
-    if (catalog.project?.name) $('brand').textContent = catalog.project.name;
+    if (catalog.project?.name) {
+      const brand = $('brand');
+      brand.setAttribute('aria-label', catalog.project.name);
+      brand.querySelector('img')?.setAttribute('alt', catalog.project.name);
+    }
     if (catalog.project?.url) $('brand').href = catalog.project.url;
     $('btn-switch').disabled = false;
     $('btn-open').hidden = true;   // the gallery and the board menu offer it
