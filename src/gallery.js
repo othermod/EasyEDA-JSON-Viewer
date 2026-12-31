@@ -5,6 +5,7 @@
  *   {
  *     "project": {
  *       "name": "…", "url": "https://…", "heading": "…", "description": "…",
+ *       "support": "https://…",                                // Support button in the top bar
  *       "links": [{ "label": "GitHub", "url": "https://…" }]   // shown in the top bar
  *     },
  *     "boards": [
@@ -29,7 +30,7 @@
  * images are exported from the viewer itself (press T). Without a catalogue the
  * viewer skips the gallery and behaves as a plain file viewer.
  */
-import { wireMenu, fillFilesMenu } from './menus.js?v=65';
+import { wireMenu, fillFilesMenu } from './menus.js?v=66';
 
 const $ = (id) => document.getElementById(id);
 
@@ -191,6 +192,15 @@ export function createGallery({ catalog, onOpen, onFile }) {
 
   $('site-links').replaceChildren(...(project.links || []).map((l) => externalLink('btn', l.label, l.url)));
   $('g-links').replaceChildren(...(project.links || []).map((l) => externalLink('btn', l.label, l.url)));
+  if (project.support) {
+    const label = ['Support', project.name].filter(Boolean).join(' ');
+    const btn = $('btn-support');
+    btn.href = project.support;
+    btn.title = label;
+    btn.setAttribute('aria-label', label);
+    btn.querySelector('span').textContent = label;
+    btn.hidden = false;
+  }
   $('g-open').addEventListener('click', onFile);
 
   let open = false;
