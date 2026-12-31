@@ -9,7 +9,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import {
   strokeContours, nestRings, ensureCCW, ensureCW, circleRing, pointInRing, ringArea,
-} from './geom.js?v=63';
+} from './geom.js?v=64';
 
 const num = (s) => parseFloat(s) || 0;
 const U = 0.254;
@@ -437,10 +437,14 @@ export async function buildBoard(data, opts = {}) {
   const matCopperTextBottom = matCopperText.clone();
   const copperTextBottomMats = [matCopperTextBottom];
   const matHole = new THREE.MeshStandardMaterial({ color: 0x0a0b0d, roughness: 1, side: THREE.DoubleSide, envMapIntensity: 0.2 });
-  const matNetHi = new THREE.MeshBasicMaterial({
-    color: 0xff3fb4, toneMapped: false, side: THREE.DoubleSide,
+  // selected-net highlight: magenta on the top copper, lime on the bottom so
+  // the two sides stay distinguishable where they overlap in X-ray
+  const netHiMat = (color) => new THREE.MeshBasicMaterial({
+    color, toneMapped: false, side: THREE.DoubleSide,
     transparent: true, opacity: 0.92, depthWrite: false,
   });
+  const matNetHiTop = netHiMat(0xff3fb4);
+  const matNetHiBottom = netHiMat(0x6dff3a);
 
   // ---- layer groups ----
   const layers = {};
@@ -2032,22 +2036,22 @@ export async function buildBoard(data, opts = {}) {
       if (outT) { topChunks.push(outT); totalTop += cT; }
       if (outB) { bottomChunks.push(outB); totalBottom += cB; }
     }
-    const makeHi = (chunks, total, nm) => {
+    const makeHi = (chunks, total, nm, mat) => {
       if (!chunks.length) return;
       const arr = new Float32Array(total * 9);
       let o = 0;
       for (const c of chunks) { arr.set(c, o); o += c.length; }
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.BufferAttribute(arr, 3));
-      const mesh = new THREE.Mesh(geo, matNetHi);
+      const mesh = new THREE.Mesh(geo, mat);
       mesh.name = nm;
       mesh.frustumCulled = false;
       mesh.renderOrder = 60;
       gNetHi.add(mesh);
       netHiMeshes.push(mesh);
     };
-    makeHi(topChunks, totalTop, 'netHighlightTop');
-    makeHi(bottomChunks, totalBottom, 'netHighlightBottom');
+    makeHi(topChunks, totalTop, 'netHighlightTop', matNetHiTop);
+    makeHi(bottomChunks, totalBottom, 'netHighlightBottom', matNetHiBottom);
     if (xrayT > 0) applyXrayOrder();
     return totalTop + totalBottom;
   }
