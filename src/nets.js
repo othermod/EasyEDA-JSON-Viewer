@@ -1,5 +1,5 @@
 /* nets.js — the nets list in the side panel. */
-import { createList, el } from './list.js?v=82';
+import { createList, el } from './list.js?v=83';
 
 /** `onPick(name)` runs when a net is chosen. */
 export function createNetList(onPick) {

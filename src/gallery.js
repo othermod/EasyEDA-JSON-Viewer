@@ -30,7 +30,7 @@
  * images are exported from the viewer itself (press T). Without a catalogue the
  * viewer skips the gallery and behaves as a plain file viewer.
  */
-import { wireMenu, fillFilesMenu } from './menus.js?v=82';
+import { wireMenu, fillFilesMenu } from './menus.js?v=83';
 
 const $ = (id) => document.getElementById(id);
 
@@ -172,10 +172,13 @@ function createCard(board, onOpen) {
   };
 }
 
-/** Address of a board; the newest version has the plain one. */
-export function boardUrl(board, version) {
+/** Address of a board; the newest version has the plain one. `selection` is
+ *  { net: name } or { part: designator }. */
+export function boardUrl(board, version, selection = null) {
   const q = new URLSearchParams({ board: board.id });
-  if (version && version !== viewableVersions(board)[0]?.version) q.set('version', version);
+  // a link to a net or part keeps its version: a newer one may differ
+  if (version && (selection || version !== viewableVersions(board)[0]?.version)) q.set('version', version);
+  for (const [key, name] of Object.entries(selection || {})) q.set(key, name);
   return '?' + q;
 }
 

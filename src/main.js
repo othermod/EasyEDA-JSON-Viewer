@@ -9,12 +9,12 @@
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { parsePCB } from './parser.js?v=82';
-import { buildBoard, BOARD_THEMES, COPPER_FINISHES } from './build.js?v=82';
-import { loadCatalog, createGallery, viewableVersions, boardUrl } from './gallery.js?v=82';
-import { wireMenu, openMenu, fillFilesMenu } from './menus.js?v=82';
-import { createPartList } from './parts.js?v=82';
-import { createNetList } from './nets.js?v=82';
+import { parsePCB } from './parser.js?v=83';
+import { buildBoard, BOARD_THEMES, COPPER_FINISHES } from './build.js?v=83';
+import { loadCatalog, createGallery, viewableVersions, boardUrl } from './gallery.js?v=83';
+import { wireMenu, openMenu, fillFilesMenu } from './menus.js?v=83';
+import { createPartList } from './parts.js?v=83';
+import { createNetList } from './nets.js?v=83';
 
 /* ---------------- DOM ---------------- */
 const $ = (id) => document.getElementById(id);
@@ -215,6 +215,7 @@ let catalog = null;            // parsed boards.json (null when the site has non
 let gallery = null;            // gallery controller
 let loadToken = 0;             // ignores builds superseded by a newer load
 let selectedComp = null;
+let boardIsLocal = false;      // opened from the user's computer: nothing to link to
 let selectedNet = null;
 let viewMode = '2d';           // '2d' (ortho top/bottom) | '3d' (orbitable)
 let twoDSide = 'front';        // which board face the 2D camera looks at
@@ -690,6 +691,7 @@ async function loadJsonText(text, name, entry = null, version = null) {
     updateBoardBar();
     document.title = [entry?.title || fileNameLabel(name), version?.version].filter(Boolean).join(' ') + ' · ' + siteName();
     hideLoading();
+    if (!boardIsLocal) selectFromUrl();
   } catch (e) {
     console.error(e);
     window.__err = e.stack || String(e);
@@ -701,6 +703,7 @@ async function loadJsonText(text, name, entry = null, version = null) {
 
 async function loadUrl(url, entry = null, version = null) {
   if (!renderer) { showError(NO_WEBGL); hideLoading(); backToGalleryIfEmpty(); return; }
+  boardIsLocal = false;
   showLoading('Downloading ' + (entry?.title || fileNameLabel(boardFileName(url))) + '…');
   try {
     const r = await fetch(url);
@@ -718,6 +721,7 @@ async function loadUrl(url, entry = null, version = null) {
 
 async function loadLocalFile(file) {
   currentEntry = currentVersion = null;
+  boardIsLocal = true;
   history.replaceState(null, '', location.pathname); // a local file has no shareable URL
   // the gallery (landing page or board picker) covers the viewer while it is
   // open — get out of its way for every route here: the toolbar's Open…, the
@@ -727,8 +731,35 @@ async function loadLocalFile(file) {
 }
 
 /* ---------------- board gallery / routing ---------------- */
-function setUrlBoard(board, version, mode = 'push' /* | 'replace' */) {
-  history[mode + 'State'](null, '', board ? boardUrl(board, version?.version) : location.pathname);
+function setUrlBoard(board, version, mode = 'push' /* | 'replace' */, selection = null) {
+  history[mode + 'State'](null, '', board ? boardUrl(board, version?.version, selection) : location.pathname);
+}
+
+/** Keep the selected net or part in the address, so it can be shared. */
+function updateSelectionUrl() {
+  if (boardIsLocal) return;
+  const selection = selectedNet ? { net: selectedNet } : selectedComp?.ref ? { part: selectedComp.ref } : null;
+  if (currentEntry) { setUrlBoard(currentEntry, currentVersion, 'replace', selection); return; }
+  const url = new URL(location.href);
+  url.searchParams.delete('net');
+  url.searchParams.delete('part');
+  for (const [key, name] of Object.entries(selection || {})) url.searchParams.set(key, name);
+  history.replaceState(null, '', url);
+}
+
+/** Select and zoom to the net or part named in the address, if any. */
+function selectFromUrl() {
+  const params = new URLSearchParams(location.search);
+  const net = params.get('net'), part = params.get('part');
+  clearSelection();
+  if (net) {
+    if (boardApi.netNames.includes(net)) { selectNet(net); focusNet(); }
+    else showError(`This board has no net called ${net}.`);
+  } else if (part) {
+    const comp = boardData.components.find((c) => c.ref === part);
+    if (comp) { selectComp(comp); focusComp(comp); }
+    else showError(`This board has no part called ${part}.`);
+  }
 }
 
 function showGallery({ push = true } = {}) {
@@ -769,8 +800,11 @@ async function openBoard(entry, { version = null, push = true } = {}) {
   const v = versions.find((x) => x.version === version) || versions[0];
   if (!v) { showError('There is no 3D view for this board.'); backToGalleryIfEmpty(); return; }
   hideGallery();
-  setUrlBoard(entry, v, push ? 'push' : 'replace');
-  if (v === currentVersion && boardApi) return;   // already loaded
+  if (push) setUrlBoard(entry, v);
+  if (v === currentVersion && boardApi) {   // already loaded
+    if (push) updateSelectionUrl(); else selectFromUrl();
+    return;
+  }
   await loadUrl(v.files.pcb, entry, v);
 }
 
@@ -922,7 +956,7 @@ canvas.addEventListener('pointerup', (e) => {
   if (!r) return;
   if (r.comp && (!r.net || r.compDist <= r.net.distance)) { selectComp(r.comp); return; }
   if (r.net) { selectNet(r.net.net); return; }
-  clearSelection();
+  dropSelection();
 });
 
 function forEachMeshMaterial(mesh, fn) {
@@ -961,6 +995,7 @@ function selectComp(comp) {
   boardApi.setPartMarker(comp);
   partList.setCurrent(comp);
   showCard(comp);
+  updateSelectionUrl();
 }
 
 function deselect() {
@@ -1001,11 +1036,18 @@ function selectNet(name) {
   fillFacts($('net-card-facts'), [['Tracks', s.tracks], ['Vias', s.vias], ['Pours', s.pours]]
     .filter(([, n]) => n).map(([k, n]) => [k, String(n)]));
   elNetCard.hidden = false;
+  updateSelectionUrl();
 }
 
 function clearSelection() {
   deselect();
   clearNet();
+}
+
+/** The user let go of the selection. */
+function dropSelection() {
+  clearSelection();
+  updateSelectionUrl();
 }
 
 function showCard(comp) {
@@ -1356,7 +1398,7 @@ function wireUI() {
     boardApi.layers.bodies.visible = e.target.checked;
     boardApi.layers.models.visible = e.target.checked;
   });
-  for (const card of [elCard, elNetCard]) card.querySelector('.close').addEventListener('click', clearSelection);
+  for (const card of [elCard, elNetCard]) card.querySelector('.close').addEventListener('click', dropSelection);
   $('btn-help').addEventListener('click', () => $('help').showModal());
   $('help').addEventListener('click', (e) => { if (e.target === $('help') || e.target.closest('.close')) $('help').close(); });
   $('btn-panel').addEventListener('click', () => togglePanel());
@@ -1387,6 +1429,7 @@ function wireUI() {
     syncOptsFromControls();
     savePrefs();
     await rebuild();
+    updateSelectionUrl();   // rebuilding clears the selection
   });
 
   $('btn-capture').addEventListener('click', () => capture(2));
@@ -1454,7 +1497,7 @@ function wireUI() {
     else if (k === 't') exportThumbs();
     else if (k === 'escape') {
       if (gallery?.isOpen()) { if (boardApi) toggleGallery(); }
-      else if (selectedComp || selectedNet) clearSelection();
+      else if (selectedComp || selectedNet) dropSelection();
       else if (gallery) showGallery();
     }
     else if (k >= '1' && k <= '6') {
