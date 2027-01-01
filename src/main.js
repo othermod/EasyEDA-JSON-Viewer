@@ -9,12 +9,12 @@
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { parsePCB } from './parser.js?v=83';
-import { buildBoard, BOARD_THEMES, COPPER_FINISHES } from './build.js?v=83';
-import { loadCatalog, createGallery, viewableVersions, boardUrl } from './gallery.js?v=83';
-import { wireMenu, openMenu, fillFilesMenu } from './menus.js?v=83';
-import { createPartList } from './parts.js?v=83';
-import { createNetList } from './nets.js?v=83';
+import { parsePCB } from './parser.js?v=84';
+import { buildBoard, BOARD_THEMES, COPPER_FINISHES } from './build.js?v=84';
+import { loadCatalog, createGallery, viewableVersions, boardUrl } from './gallery.js?v=84';
+import { wireMenu, openMenu, fillFilesMenu } from './menus.js?v=84';
+import { createPartList } from './parts.js?v=84';
+import { createNetList } from './nets.js?v=84';
 
 /* ---------------- DOM ---------------- */
 const $ = (id) => document.getElementById(id);

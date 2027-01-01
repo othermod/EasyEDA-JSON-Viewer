@@ -1,5 +1,5 @@
 /* parts.js — the parts list in the side panel. */
-import { createList, el } from './list.js?v=83';
+import { createList, el } from './list.js?v=84';
 
 function describe(comp) {
   const name = comp.ref || comp.name || '?';

@@ -9,7 +9,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import {
   strokeContours, nestRings, ensureCCW, ensureCW, circleRing, pointInRing, ringArea, cutHoles,
-} from './geom.js?v=83';
+} from './geom.js?v=84';
 
 const num = (s) => parseFloat(s) || 0;
 const U = 0.254;
@@ -441,30 +441,28 @@ export async function buildBoard(data, opts = {}) {
   // keeping them separate lets X-ray mode tint the bottom layers cool cyan so
   // top and bottom copper are distinguishable when both are seen at once.
   const matCopperBottom = matCopper.clone();
-  // solid copper regions on outer layers (EasyEDA SOLIDREGION polygons) look
-  // like copper in Solid view but are pour-like areas in X-ray, so they get
-  // their own materials and fade with the pours instead of hiding far traces
-  const matCopperFill = matCopper.clone();
-  const matCopperFillBottom = matCopperBottom.clone();
-  // pours use the mask colour at full brightness (solder mask over copper);
-  // the copper finish is reserved for exposed pads, mask openings, and the
-  // metal underneath masked traces/vias
+  // Masked outer copper (traces, solid fills and pours) all share the same
+  // solder-mask-over-copper look; the copper finish is reserved for exposed
+  // pads, mask openings and via rings. The pour clearance geometry (dark
+  // substrate gaps) gives the crisp separation between nets.
   const matCopperPour = new THREE.MeshPhysicalMaterial({
     color: theme.top, metalness: 0.0, roughness: 0.46,
     clearcoat: 0.18, clearcoatRoughness: 0.4, side: THREE.DoubleSide,
     envMapIntensity: 0.22,
   });
   const matCopperPourBottom = matCopperPour.clone();
-  // non-GND pours behave like traces: solid in X-ray and selectable; their
-  // own material clones keep the Solid look while blending to trace colours
-  const matCopperPourOther = matCopperPour.clone();
-  const matCopperPourBottomOther = matCopperPourBottom.clone();
+  // traces and non-GND pours stay solid/selectable in X-ray; their materials
+  // match the pours in Solid view and blend to the trace colours in X-ray
+  const matTrace = matCopperPour.clone();
+  const matTraceBottom = matCopperPourBottom.clone();
+  // solid copper regions on outer layers (EasyEDA SOLIDREGION polygons) look
+  // like pours in Solid view but fade with them in X-ray instead of hiding far
+  // traces
+  const matCopperFill = matCopperPour.clone();
+  const matCopperFillBottom = matCopperPour.clone();
   const isGroundNet = (net) => /GND/i.test(net || '');
-  // Translucent solder-resist film over copper covered by the mask (traces,
-  // copper regions and tented via annular rings). 76% film lets the metallic
-  // finish warm the track while the pour clearance geometry (dark substrate
-  // gaps) provides crisp separation; exposed pads and layer-7/8 mask-opening
-  // artwork remain bare finish on top.
+  // Translucent solder-resist film over the tented via annular rings; exposed
+  // pads and layer-7/8 mask-opening artwork remain bare finish on top.
   const matResist = new THREE.MeshPhysicalMaterial({
     color: theme.top, metalness: 0.0, roughness: 0.42,
     clearcoat: 0.22, clearcoatRoughness: 0.4,
@@ -679,15 +677,11 @@ export async function buildBoard(data, opts = {}) {
     const strokeTop = strokesGeo(copperTop, 0.012, topNets, netIdOf);
     const fillOtherTop = ringsGeo(fillTopOtherGroups, 0.011, topNets, netIdOf);
     const geo = drilled(mergeParts([positionsOf(strokeTop), positionsOf(fillOtherTop)]), topNets);
-    const m = meshFrom(geo, matCopper, 'copperTop');
+    const m = meshFrom(geo, matTrace, 'copperTop');
     if (m) {
       attachNets(m, topNets, 'Trace');
       netTargets.push(m);
       gCopperTop.add(m);
-      // same geometry, blended on top in the transparent pass: a slightly
-      // translucent resist film lets the copper read through as raised trace
-      const coat = meshFrom(m.geometry, matResist, 'resistTop');
-      gCopperTop.add(coat);
     }
     // GND solid fills keep the pour treatment (fade in X-ray, not pickable)
     const fillTopNets = [];
@@ -698,8 +692,6 @@ export async function buildBoard(data, opts = {}) {
       mFill.userData.netPickable = false;
       netTargets.push(mFill);
       gCopperTop.add(mFill);
-      const coatF = meshFrom(mFill.geometry, matResist, 'resistTopFill');
-      if (coatF) gCopperTop.add(coatF);
     }
     const mLogoT = meshFrom(ringsGeo(maskLogoTopGroups, 0.0128), matCopper, 'maskOpenTop');
     if (mLogoT) gCopperTop.add(mLogoT);
@@ -718,7 +710,7 @@ export async function buildBoard(data, opts = {}) {
     }
     const pourTopOtherNets = [];
     const geoPourOther = mergeParts(pourTopOther.map((g, i) => positionsOf(ringsGeo([g], 0.004 + i * 0.00002, pourTopOtherNets, netIdOf))));
-    const mPourOther = meshFrom(drilled(geoPourOther, pourTopOtherNets), matCopperPourOther, 'poursTopOther');
+    const mPourOther = meshFrom(drilled(geoPourOther, pourTopOtherNets), matTrace, 'poursTopOther');
     if (mPourOther) {
       mPourOther.visible = visOn('Copper_Area');
       attachNets(mPourOther, pourTopOtherNets, 'Copper pour');
@@ -729,13 +721,11 @@ export async function buildBoard(data, opts = {}) {
     const strokeBottom = strokesGeo(copperBottom, -T - 0.012, bottomNets, netIdOf);
     const fillOtherBottom = ringsGeo(fillBottomOtherGroups, -T - 0.011, bottomNets, netIdOf);
     const geoB = drilled(mergeParts([positionsOf(strokeBottom), positionsOf(fillOtherBottom)]), bottomNets);
-    const mb = meshFrom(geoB, matCopperBottom, 'copperBottom');
+    const mb = meshFrom(geoB, matTraceBottom, 'copperBottom');
     if (mb) {
       attachNets(mb, bottomNets, 'Trace');
       netTargets.push(mb);
       gCopperBottom.add(mb);
-      const coatB = meshFrom(mb.geometry, matResist, 'resistBottom');
-      gCopperBottom.add(coatB);
     }
     const fillBottomNets = [];
     const fillBottom = mergeParts([positionsOf(ringsGeo(fillBottomGndGroups, -T - 0.011, fillBottomNets, netIdOf))]);
@@ -745,8 +735,6 @@ export async function buildBoard(data, opts = {}) {
       mFillB.userData.netPickable = false;
       netTargets.push(mFillB);
       gCopperBottom.add(mFillB);
-      const coatFB = meshFrom(mFillB.geometry, matResist, 'resistBottomFill');
-      if (coatFB) gCopperBottom.add(coatFB);
     }
     const mLogoB = meshFrom(ringsGeo(maskLogoBottomGroups, -T - 0.0128), matCopperBottom, 'maskOpenBottom');
     if (mLogoB) gCopperBottom.add(mLogoB);
@@ -762,7 +750,7 @@ export async function buildBoard(data, opts = {}) {
     }
     const pourBottomOtherNets = [];
     const geoPourOtherB = mergeParts(pourBottomOther.map((g, i) => positionsOf(ringsGeo([g], -T - 0.004 - i * 0.00002, pourBottomOtherNets, netIdOf))));
-    const mPourOtherB = meshFrom(drilled(geoPourOtherB, pourBottomOtherNets), matCopperPourBottomOther, 'poursBottomOther');
+    const mPourOtherB = meshFrom(drilled(geoPourOtherB, pourBottomOtherNets), matTraceBottom, 'poursBottomOther');
     if (mPourOtherB) {
       mPourOtherB.visible = visOn('Copper_Area');
       attachNets(mPourOtherB, pourBottomOtherNets, 'Copper pour');
@@ -1172,8 +1160,8 @@ export async function buildBoard(data, opts = {}) {
   xrayMat(matCopperPourBottom, 0.05);
   xrayMat(matCopperFill, 0.04);
   xrayMat(matCopperFillBottom, 0.06);
-  xrayMat(matCopperPourOther, 1.0);
-  xrayMat(matCopperPourBottomOther, 1.0);
+  xrayMat(matTrace, 1.0);
+  xrayMat(matTraceBottom, 1.0);
   xrayMat(matPad, 1.0);
   xrayMat(matPadBottom, 1.0);
   xrayMat(matResist, 0.06);
@@ -1198,30 +1186,35 @@ export async function buildBoard(data, opts = {}) {
     matBoardEdge.color.setHex(th.edge);
     matCopperPour.color.setHex(th.top);
     mixHex(matCopperPourBottom.color, th.top, XRAY_TINT.pour, t);
-    // non-GND pours are normal conductors: blend from their Solid masked
-    // look to the trace colours in X-ray (top finish, bottom cyan)
-    matCopperPourOther.color.setHex(th.top);
-    mixHex(matCopperPourOther.color, th.top, fi.color, t);
-    matCopperPourOther.roughness = 0.46 + (fi.rough - 0.46) * t;
-    matCopperPourOther.metalness = 0.95 * t;
-    matCopperPourBottomOther.color.setHex(th.top);
-    mixHex(matCopperPourBottomOther.color, th.top, XRAY_TINT.copper, t);
-    matCopperPourBottomOther.roughness = 0.46 + (0.34 - 0.46) * t;
-    matCopperPourBottomOther.metalness = 0.55 * t;
+    // traces and non-GND pours are normal conductors: blend from their Solid
+    // masked look to the trace colours in X-ray (top finish, bottom cyan)
+    matTrace.color.setHex(th.top);
+    mixHex(matTrace.color, th.top, fi.color, t);
+    matTrace.roughness = 0.46 + (fi.rough - 0.46) * t;
+    matTrace.metalness = 0.95 * t;
+    matTraceBottom.color.setHex(th.top);
+    mixHex(matTraceBottom.color, th.top, XRAY_TINT.copper, t);
+    matTraceBottom.roughness = 0.46 + (0.34 - 0.46) * t;
+    matTraceBottom.metalness = 0.55 * t;
     matResist.color.setHex(th.top);
     for (const m of silkMats) m.color.setHex(th.silk);
 
     matCopper.color.setHex(fi.color); matCopper.roughness = fi.rough;
-    matCopperFill.color.setHex(fi.color); matCopperFill.roughness = fi.rough;
     matPad.color.setHex(fi.color); matPad.roughness = roughPad;
     for (const m of copperTextMats) { m.color.setHex(fi.color); m.roughness = roughPad; }
 
     mixHex(matCopperBottom.color, fi.color, XRAY_TINT.copper, t);
     matCopperBottom.roughness = fi.rough + (0.34 - fi.rough) * t;
     matCopperBottom.metalness = 0.95 + (0.55 - 0.95) * t;
-    mixHex(matCopperFillBottom.color, fi.color, XRAY_TINT.copper, t);
-    matCopperFillBottom.roughness = matCopperBottom.roughness;
-    matCopperFillBottom.metalness = matCopperBottom.metalness;
+    // solid fills use the masked look in Solid view and only fade in X-ray
+    matCopperFill.color.setHex(th.top);
+    mixHex(matCopperFill.color, th.top, fi.color, t);
+    matCopperFill.roughness = 0.46 + (fi.rough - 0.46) * t;
+    matCopperFill.metalness = 0.95 * t;
+    matCopperFillBottom.color.setHex(th.top);
+    mixHex(matCopperFillBottom.color, th.top, XRAY_TINT.copper, t);
+    matCopperFillBottom.roughness = 0.46 + (0.34 - 0.46) * t;
+    matCopperFillBottom.metalness = 0.55 * t;
     mixHex(matPadBottom.color, fi.color, XRAY_TINT.pad, t);
     matPadBottom.roughness = roughPad + (0.30 - roughPad) * t;
     matPadBottom.metalness = 0.95 + (0.60 - 0.95) * t;
@@ -1254,11 +1247,10 @@ export async function buildBoard(data, opts = {}) {
   // drill cut-outs still reveal them inside the holes.
   const XRAY_TIER = {
     poursTop: ['top', 0], copperFillTop: ['top', 0.5], poursTopOther: ['top', 0.8], copperTop: ['top', 1], 'copperTop:text': ['top', 1.5],
-    resistTopFill: ['top', 2], resistTop: ['top', 2.1],
     voidsTop: ['top', 2.5], maskOpenTop: ['top', 3], padsTop: ['top', 4], viaRingsTop: ['top', 5],
     viaResistTop: ['top', 6], silkTopStrokes: ['top', 7], silkTopFills: ['top', 7.2], 'silkTop:text': ['top', 9],
     poursBottom: ['bottom', 0], copperFillBottom: ['bottom', 0.5], poursBottomOther: ['bottom', 0.8], copperBottom: ['bottom', 1],
-    'copperBottom:text': ['bottom', 1.5], resistBottomFill: ['bottom', 2], resistBottom: ['bottom', 2.1],
+    'copperBottom:text': ['bottom', 1.5],
     voidsBottom: ['bottom', 2.5], maskOpenBottom: ['bottom', 3],
     padsBottom: ['bottom', 4], viaRingsBottom: ['bottom', 5], viaResistBottom: ['bottom', 6],
     silkBottomStrokes: ['bottom', 7], silkBottomFills: ['bottom', 7.2], 'silkBottom:text': ['bottom', 9],
@@ -2226,8 +2218,9 @@ export async function buildBoard(data, opts = {}) {
     innerLayers: innerLegend,
     bounds: { w: bb.w, h: bb.h, cx: bb.cx, cy: bb.cy, thickness: T },
     mats: {
-      matBoardTop, matBoardEdge, matCopper, matCopperBottom, matCopperFill, matCopperFillBottom,
-      matCopperPour, matCopperPourBottom, matResist, matPad, matPadBottom, matSilk, matHole,
+      matBoardTop, matBoardEdge, matCopper, matCopperBottom, matTrace, matTraceBottom,
+      matCopperFill, matCopperFillBottom, matCopperPour, matCopperPourBottom, matResist,
+      matPad, matPadBottom, matSilk, matHole,
     },
     setTheme(name) {
       if (!BOARD_THEMES[name]) return;
