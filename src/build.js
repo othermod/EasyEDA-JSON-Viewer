@@ -9,7 +9,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import {
   strokeContours, nestRings, ensureCCW, ensureCW, circleRing, pointInRing, ringArea, cutHoles,
-} from './geom.js?v=84';
+} from './geom.js?v=85';
 
 const num = (s) => parseFloat(s) || 0;
 const U = 0.254;
@@ -487,9 +487,13 @@ export async function buildBoard(data, opts = {}) {
   const matHole = new THREE.MeshStandardMaterial({ color: 0x0a0b0d, roughness: 1, side: THREE.DoubleSide, envMapIntensity: 0.2 });
   // selected-net highlight: red on the top copper, blue on the bottom, so
   // the two sides stay distinguishable where they overlap in X-ray
+  // The highlight is drawn as one flat transparent coat per side. Every
+  // triangle sits at the same height and writes depth with a strict test, so
+  // overlapping triangles (e.g. a solid region under a trace or pad of the
+  // same net) blend once instead of stacking into a more opaque patch.
   const netHiMat = (color) => new THREE.MeshBasicMaterial({
     color, toneMapped: false, side: THREE.DoubleSide,
-    transparent: true, opacity: 0.92, depthWrite: false,
+    transparent: true, opacity: 0.92, depthWrite: true, depthFunc: THREE.LessDepth,
   });
   const matNetHiTop = netHiMat(0xff4d4d);
   const matNetHiBottom = netHiMat(0x3f82ff);
@@ -2140,14 +2144,16 @@ export async function buildBoard(data, opts = {}) {
         const i = t * 9;
         const zc = (pos[i + 2] + pos[i + 5] + pos[i + 8]) / 3;
         const bottom = zc < -T / 2;
-        // lift the overlay just clear of the copper on whichever side it sits
-        const dz = bottom ? -0.02 : 0.02;
+        // Put the whole side's overlay on one plane clear of every PCB
+        // surface (pads .014, silk .022, labels .026); identical height lets
+        // the strict-depth material draw overlapping same-net shapes once.
         const out = bottom ? outB : outT;
         let o = bottom ? oB : oT;
+        const z = bottom ? -T - 0.036 : 0.036;
         for (let k = 0; k < 9; k += 3) {
           out[o++] = pos[i + k];
           out[o++] = pos[i + k + 1];
-          out[o++] = pos[i + k + 2] + dz;
+          out[o++] = z;
         }
         if (bottom) oB = o; else oT = o;
       }
